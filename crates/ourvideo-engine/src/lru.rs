@@ -22,6 +22,9 @@ impl<K, V> Default for Lru<K, V> {
     }
 }
 impl<K: Copy + Eq + Hash, V> Lru<K, V> {
+    pub fn keys(&self) -> impl Iterator<Item = K> + '_ {
+        self.entries.keys().copied()
+    }
     pub fn remove(&mut self, key: K) -> Option<V> {
         let Entry {
             older,

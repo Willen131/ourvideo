@@ -314,6 +314,7 @@ pub fn timing(
 #[derive(Default)]
 pub struct Editor {
     pub selected: String,
+    pub extra_layers: std::collections::HashSet<String>,
     pub frame: i64,
     pub reveal: bool,
     pub playing: bool,
@@ -327,11 +328,59 @@ pub struct Editor {
 }
 impl Editor {
     pub fn select(&mut self, id: &str) {
+        self.extra_layers.clear();
         if id != self.selected {
             self.keys.clear();
             self.selected = id.into();
             self.reveal = false;
         }
+    }
+    pub fn select_layer(&mut self,id:&str,additive:bool){
+        if !additive { self.select(id); }
+        else if self.selected!=id {
+            if !self.selected.is_empty(){self.extra_layers.insert(self.selected.clone());}
+            self.extra_layers.remove(id);
+            self.keys.clear();
+            self.selected=id.into();
+        }
+    }
+    pub fn selected_layers<'a>(&self,c:&'a Composition)->Vec<&'a Layer>{
+        c.layers.iter().filter(|l|l.id==self.selected||self.extra_layers.contains(&l.id)).collect()
+    }
+    pub fn ease_ops(&self,c:&Composition,mode:actions::EaseMode)->Vec<CommandOp>{
+        use actions::EaseMode::*;
+        let mut ops=vec![];
+        let mut keys=self.keys.clone();
+        if keys.is_empty(){keys.extend(PROPS.map(|p|(p,self.frame)));}
+        for l in self.selected_layers(c).into_iter().filter(|l|!l.locked){
+            for &(prop,f) in &keys{
+                let track=prop.track(l,self.axis.min(1));
+                let i=track.partition(|k|k<f);
+                let Some(mut k)=track.get(i).filter(|k|k.frame==f) else {continue};
+                k.interpolation=InterpolationKind::Bezier;
+                match mode{
+                    Linear=>k.interpolation=InterpolationKind::Linear,
+                    Hold=>k.interpolation=InterpolationKind::Hold,
+                    EasyEase=>apply_easy_ease_scalar(&mut k),
+                    EasyEaseIn=>k.in_tangent=BezierHandle{dx:-0.75,dy:0.},
+                    EasyEaseOut=>k.out_tangent=BezierHandle{dx:0.22,dy:0.},
+                    AutoBezier=>{
+                        let a=i.checked_sub(1).and_then(|i|track.get(i)).unwrap_or_else(||k.clone());
+                        let b=track.get(i+1).unwrap_or_else(||k.clone());
+                        let slope=(b.value-a.value)/(b.frame-a.frame).max(1) as f64;
+                        let tangent=|other:&ScalarKeyframe,dx:f64|{
+                            let dv=other.value-k.value;
+                            let dy=if dv.abs()<1e-9{0.}else{dx*(slope*(other.frame-k.frame) as f64/dv).clamp(0.,3.)};
+                            BezierHandle{dx,dy}
+                        };
+                        k.in_tangent=tangent(&a,-1./3.);
+                        k.out_tangent=tangent(&b,1./3.);
+                    }
+                }
+                ops.push(prop.key_op(c,l,i,self.axis.min(1),&k));
+            }
+        }
+        ops
     }
     pub fn pick(&mut self, p: Prop, f: i64, extend: bool) {
         self.frame = f;
@@ -343,6 +392,12 @@ impl Editor {
             self.keys.insert((p, f));
         }
     }
+    pub fn prune_keys(&mut self, c: &Composition) {
+        if self.keys.is_empty() { return; }
+        let layer = c.find_layer(&self.selected);
+        self.keys.retain(|&(p, f)| layer.is_some_and(|l| p.track(l, 0).at(f).is_some()));
+    }
+
     pub fn shortcut(
         &mut self,
         sync: &mut SyncEngine,
@@ -406,18 +461,7 @@ impl Editor {
                 timing(&scene, c, l, self.frame, key == Key::CloseBracket, m.alt),
             )?,
             Key::F9 if !l.locked => {
-                let current = PROPS.map(|p| (p, self.frame));
-                let ops = current.into_iter().filter(|_| self.keys.is_empty())
-                    .chain(self.keys.iter().copied())
-                    .filter(|&(p, f)| p.track(l, 0).at(f).is_some())
-                    .map(|(p, frame)| CommandOp::ApplyEasyEase {
-                        comp_id: cid.into(),
-                        layer_id: l.id.clone(),
-                        property_path: p.path().into(),
-                        frame,
-                    })
-                    .collect();
-                commit(sync, ops)?;
+                commit(sync,self.ease_ops(c,actions::EaseMode::EasyEase))?;
             }
             _ => {}
         }

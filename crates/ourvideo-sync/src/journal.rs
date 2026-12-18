@@ -1,10 +1,25 @@
 use ourvideo_core::*;
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashSet,
     fs::{self, File},
     io::{BufRead, BufReader, Seek, SeekFrom, Write},
     path::Path,
+    time::SystemTime,
 };
+
+// The journal is append-only except for an incomplete crash tail. Rebuild on
+// restart, undo/redo, replacement or writes from another engine. Always check
+// the stamp under the exclusive file lock, before accepting a new batch ID.
+#[derive(Default)]
+pub(crate) struct BatchIndex {
+    stamp: Option<(u64, SystemTime, Option<SystemTime>)>,
+    ids: HashSet<String>,
+}
+
+fn stamp(meta: fs::Metadata) -> Option<(u64, SystemTime, Option<SystemTime>)> {
+    Some((meta.len(), meta.modified().ok()?, meta.created().ok()))
+}
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Record {
@@ -19,29 +34,33 @@ pub(crate) fn lookup(path: &Path, id: &str) -> Result<Record> {
         _ => err.into(),
     })?;
     file.lock_shared()?;
-    find(&mut file, id)?.ok_or_else(|| OurVideoError::NotFound(format!("batch {id}")))
+    let mut found = None;
+    scan(&mut file, |receipt, bytes| {
+        if receipt.batch_id == id {
+            found = Some(serde_json::from_slice(bytes)?);
+        }
+        Ok(())
+    })?;
+    found.ok_or_else(|| OurVideoError::NotFound(format!("batch {id}")))
 }
 
 // A crash may leave the final record without its commit delimiter.
-fn find(file: &mut File, id: &str) -> Result<Option<Record>> {
+fn scan(file: &mut File, mut visit: impl FnMut(BatchReceipt, &[u8]) -> Result<()>) -> Result<()> {
     #[derive(Deserialize)]
     struct Header {
         receipt: BatchReceipt,
     }
     let mut reader = BufReader::new(file);
     let mut bytes = Vec::new();
-    let mut found = None;
     while reader.read_until(b'\n', &mut bytes)? != 0 {
         if bytes.last() != Some(&b'\n') {
             break;
         }
         let header: Header = serde_json::from_slice(&bytes)?;
-        if header.receipt.batch_id == id {
-            found = Some(serde_json::from_slice(&bytes)?);
-        }
+        visit(header.receipt, &bytes)?;
         bytes.clear();
     }
-    Ok(found)
+    Ok(())
 }
 
 pub(crate) fn append(
@@ -49,7 +68,7 @@ pub(crate) fn append(
     receipt: &BatchReceipt,
     before: &SceneIr,
     after: &SceneIr,
-    initial: bool,
+    mut initial: Option<&mut BatchIndex>,
 ) -> Result<()> {
     #[derive(Serialize)]
     struct Entry<'a> {
@@ -73,8 +92,20 @@ pub(crate) fn append(
         .create(true)
         .open(path)?;
     file.lock()?;
-    if initial && find(&mut file, &receipt.batch_id)?.is_some() {
-        return Err(OurVideoError::InvalidScene("duplicate batch id".into()));
+    if let Some(index) = initial.as_deref_mut() {
+        let current = stamp(file.metadata()?);
+        if current.is_none() || index.stamp != current {
+            index.stamp = None;
+            index.ids.clear();
+            scan(&mut file, |r, _| {
+                index.ids.insert(r.batch_id);
+                Ok(())
+            })?;
+            index.stamp = current;
+        }
+        if index.ids.contains(&receipt.batch_id) {
+            return Err(OurVideoError::InvalidScene("duplicate batch id".into()));
+        }
     }
     let mut end = file.seek(SeekFrom::End(0))?;
     // Only discard an incomplete tail, never overwrite committed lines.
@@ -100,6 +131,14 @@ pub(crate) fn append(
     if let Err(e) = file.write_all(&row).and_then(|_| file.sync_data()) {
         file.set_len(end)?;
         return Err(e.into());
+    }
+    if let Some(index) = initial {
+        index.ids.insert(receipt.batch_id.clone());
+        // Windows may defer updating last-write time until the handle closes.
+        // A concurrent append after unlock invalidates this stamp by length.
+        drop(file);
+        index.stamp = fs::metadata(path).ok().and_then(stamp)
+            .filter(|s| s.0 == end + row.len() as u64);
     }
     Ok(())
 }

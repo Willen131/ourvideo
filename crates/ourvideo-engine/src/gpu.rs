@@ -6,6 +6,57 @@ use std::{
 };
 
 type Size = (u32, u32);
+
+/// Stable, caller-owned display texture, independent of pool eviction.
+pub struct ViewportSurface {
+    texture: Arc<wgpu::Texture>,
+    view: wgpu::TextureView,
+    width: u32,
+    height: u32,
+    device: wgpu::Device,
+}
+impl ViewportSurface {
+    pub fn texture(&self) -> &wgpu::Texture {
+        &self.texture
+    }
+    pub fn view(&self) -> &wgpu::TextureView {
+        &self.view
+    }
+    pub fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+    fn new(device: &wgpu::Device, (width, height): Size) -> Self {
+        let texture = Arc::new(device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("OurVideo viewport"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            // Preserve the compositor's bytes on copy and decode sRGB when egui samples.
+            view_formats: &[wgpu::TextureFormat::Rgba8UnormSrgb],
+        }));
+        let view = texture.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(wgpu::TextureFormat::Rgba8UnormSrgb),
+            ..Default::default()
+        });
+        Self {
+            texture,
+            view,
+            width,
+            height,
+            device: device.clone(),
+        }
+    }
+}
 struct Texture {
     raw: wgpu::Texture,
     view: wgpu::TextureView,
@@ -14,6 +65,7 @@ struct Texture {
 enum Key {
     Scratch(Size, u64),
     Upload(usize),
+    Viewport(FrameKey),
 }
 #[derive(Default)]
 struct Idle {
@@ -23,6 +75,13 @@ struct Idle {
     live: HashMap<usize, Weak<Texture>>,
 }
 impl Idle {
+    fn recycle_scratch(&mut self, texture: Arc<Texture>) {
+        let size = (texture.raw.width(), texture.raw.height());
+        self.serial = self.serial.wrapping_add(1);
+        self.sizes.entry(size).or_default().push_back(self.serial);
+        self.entries
+            .push(Key::Scratch(size, self.serial), (texture, Weak::new()));
+    }
     fn scratch(&mut self, size: Size) -> Option<Arc<Texture>> {
         let ids = self.sizes.get_mut(&size)?;
         let id = ids.pop_back()?;
@@ -57,26 +116,21 @@ impl Lease {
 }
 impl Drop for Lease {
     fn drop(&mut self) {
+        let Some(t) = self.texture.take() else { return };
         let mut idle = self.idle.lock();
         // Release non-final pins under the lock, so two concurrent drops
         // cannot both miss the last pin. Reuse the texture's Arc allocation.
-        let t = self.texture.take().unwrap();
         if Arc::strong_count(&t) > 1 {
             return;
         }
         let ptr = self.source.as_ptr() as usize;
         idle.live.remove(&ptr);
-        let key = if self.source.strong_count() > 0 {
-            Key::Upload(ptr)
+        if self.source.strong_count() > 0 {
+            idle.entries
+                .push(Key::Upload(ptr), (t, std::mem::take(&mut self.source)));
         } else {
-            let size = (t.raw.width(), t.raw.height());
-            idle.serial = idle.serial.wrapping_add(1);
-            let id = idle.serial;
-            idle.sizes.entry(size).or_default().push_back(id);
-            Key::Scratch(size, id)
-        };
-        idle.entries
-            .push(key, (t, std::mem::take(&mut self.source)));
+            idle.recycle_scratch(t);
+        }
     }
 }
 
@@ -179,13 +233,22 @@ impl Gpu {
             .ok_or_else(|| err("no GPU adapter"))?;
         let mut descriptor = wgpu::DeviceDescriptor::default();
         if profile {
-            descriptor.required_features = wgpu::Features::TIMESTAMP_QUERY
-                | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
+            descriptor.required_features =
+                wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
         }
         let (device, queue) = adapter
             .request_device(&descriptor, None)
             .await
             .map_err(|e| err(e.to_string()))?;
+        Self::with_device(cap, profile, device, queue, adapter.get_info().name).await
+    }
+    pub async fn with_device(
+        cap: usize,
+        profile: bool,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        name: String,
+    ) -> Result<Self> {
         device.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = device.create_shader_module(wgpu::include_wgsl!("compose.wgsl"));
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -226,8 +289,68 @@ impl Gpu {
             invoked_ofx: false,
             cap,
             staging: None,
-            name: adapter.get_info().name,
+            name,
         })
+    }
+    pub fn cached_frames(&self, scene: u64, frames: &mut Vec<i64>) {
+        frames.extend(self.idle.lock().entries.keys().filter_map(|key| match key {
+            Key::Viewport(k) if k.scene == scene => Some(k.frame),
+            _ => None,
+        }));
+    }
+    pub fn clear_viewports(&mut self) {
+        let mut idle = self.idle.lock();
+        let keys: Vec<_> = idle
+            .entries
+            .keys()
+            .filter(|k| matches!(k, Key::Viewport(_)))
+            .collect();
+        for key in keys {
+            let (t, _) = idle.entries.remove(key).unwrap();
+            self.used -= t.raw.width() as usize * t.raw.height() as usize * 4;
+        }
+    }
+    fn present(&mut self, src: &wgpu::Texture, target: &mut Option<ViewportSurface>) {
+        let size = (src.width(), src.height());
+        if target
+            .as_ref()
+            .is_none_or(|v| v.size() != size || v.device != self.device)
+        {
+            *target = Some(ViewportSurface::new(&self.device, size));
+        }
+        let dst = target.as_ref().unwrap().texture();
+        let mut encoder = self.encoder.take().unwrap_or_else(|| self.begin_commands());
+        encoder.copy_texture_to_texture(src.as_image_copy(), dst.as_image_copy(), src.size());
+        self.submit(Some(encoder.finish()));
+    }
+    pub fn present_cached(&mut self, key: FrameKey, target: &mut Option<ViewportSurface>) -> bool {
+        let cached = self.idle.lock().entries.remove(Key::Viewport(key));
+        let Some((t, source)) = cached else {
+            return false;
+        };
+        self.present(&t.raw, target);
+        self.idle
+            .lock()
+            .entries
+            .push(Key::Viewport(key), (t, source));
+        true
+    }
+    // Transfer the final scratch texture to the same byte-bounded LRU as
+    // uploads. It cannot be reused as scratch until its frame key is evicted.
+    pub fn present_frame(
+        &mut self,
+        key: FrameKey,
+        frame: Surface,
+        target: &mut Option<ViewportSurface>,
+    ) {
+        let Surface::Gpu(mut lease) = frame else {
+            unreachable!("GPU output required")
+        };
+        let t = lease.texture.take().unwrap();
+        self.present(&t.raw, target);
+        let mut idle = self.idle.lock();
+        idle.live.remove(&(lease.source.as_ptr() as usize));
+        idle.entries.push(Key::Viewport(key), (t, Weak::new()));
     }
     fn begin_commands(&self) -> wgpu::CommandEncoder {
         let mut encoder = self.device.create_command_encoder(&Default::default());
@@ -288,9 +411,21 @@ impl Gpu {
                     source: Arc::downgrade(&f),
                 }));
             }
-            idle.entries.remove(Key::Upload(key))
+            match idle.entries.remove(Key::Upload(key)) {
+                Some((t, source))
+                    if source.upgrade().is_some_and(|old| Arc::ptr_eq(&old, &f))
+                        && (t.raw.width(), t.raw.height()) == (f.width, f.height) =>
+                {
+                    Some(t)
+                }
+                Some((t, _)) => {
+                    idle.recycle_scratch(t);
+                    None
+                }
+                None => None,
+            }
         };
-        let texture = if let Some((texture, _)) = cached {
+        let texture = if let Some(texture) = cached {
             texture
         } else {
             let t = self.texture((f.width, f.height))?;
@@ -427,10 +562,7 @@ impl Gpu {
                     mapped_at_creation: false,
                 })
             });
-        let mut encoder = self
-            .encoder
-            .take()
-            .unwrap_or_else(|| self.begin_commands());
+        let mut encoder = self.encoder.take().unwrap_or_else(|| self.begin_commands());
         if let Some(t) = &self.timer {
             encoder.write_timestamp(&t.queries, 1);
             encoder.resolve_query_set(&t.queries, 0..2, &t.resolved, 0);
@@ -470,7 +602,8 @@ impl Gpu {
                 let start = u64::from_ne_bytes(timestamps[..8].try_into().unwrap());
                 let end = u64::from_ne_bytes(timestamps[8..].try_into().unwrap());
                 self.frame_ns += (end.saturating_sub(start) as f64
-                    * f64::from(self.queue.get_timestamp_period())) as u64;
+                    * f64::from(self.queue.get_timestamp_period()))
+                    as u64;
             }
             if row == padded {
                 rgba8.extend_from_slice(data)
@@ -625,6 +758,49 @@ mod tests {
     }
 
     #[test]
+    fn stale_upload_is_rewritten_and_scratch_bytes_stay_accounted() {
+        let mut gpu = pollster::block_on(Gpu::new(64)).unwrap();
+        let old = Arc::new(FrameBuffer::from_solid(4, 4, [1., 0., 0., 1.]));
+        let old_key = Key::Upload(Arc::as_ptr(&old) as usize);
+        drop(gpu.upload(old.clone()).unwrap());
+        drop(old);
+
+        // A Weak keeps the allocation reserved, so inject the stale key deterministically.
+        let fresh = Arc::new(FrameBuffer::from_solid(4, 4, [0., 1., 0., 1.]));
+        let key = Key::Upload(Arc::as_ptr(&fresh) as usize);
+        {
+            let mut idle = gpu.idle.lock();
+            let entry = idle.entries.remove(old_key).unwrap();
+            assert!(entry.1.upgrade().is_none());
+            idle.entries.push(key, entry);
+        }
+        let uploaded = gpu.upload(fresh.clone()).unwrap();
+        assert_eq!(
+            Backend(Some(&mut gpu)).read(&uploaded).unwrap().rgba8,
+            fresh.rgba8
+        );
+        assert_eq!(gpu.used, 64);
+        drop(uploaded);
+
+        // Even a matching source must not serve a texture of the wrong dimensions.
+        let small = Arc::new(FrameBuffer::new_empty(2, 2));
+        {
+            let mut idle = gpu.idle.lock();
+            let (texture, _) = idle.entries.remove(key).unwrap();
+            idle.entries.push(
+                Key::Upload(Arc::as_ptr(&small) as usize),
+                (texture, Arc::downgrade(&small)),
+            );
+        }
+        let uploaded = gpu.upload(small).unwrap();
+        assert_eq!(uploaded.size(), (2, 2));
+        assert_eq!(gpu.used, 16);
+        drop(uploaded);
+        let _full = gpu.acquire((4, 4)).unwrap();
+        assert_eq!(gpu.used, 64);
+    }
+
+    #[test]
     fn resident_upload_stays_pinned_until_last_clone() {
         let mut g = pollster::block_on(Gpu::new(64)).unwrap();
         let f = Arc::new(FrameBuffer::new_empty(4, 4));
@@ -641,3 +817,7 @@ mod tests {
         assert_eq!(g.used, 64);
     }
 }
+
+#[cfg(test)]
+#[path = "viewport_tests.rs"]
+mod viewport_tests;

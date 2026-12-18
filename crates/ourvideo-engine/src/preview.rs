@@ -1,33 +1,53 @@
 use crate::lru::Lru;
 use crate::*;
 
-#[derive(Default)]
-struct Frames {
-    entries: Lru<u64, Arc<FrameBuffer>>,
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct FrameKey {
+    pub scene: u64,
+    pub frame: i64,
+    pub div: u32,
+}
+
+struct Frames<K> {
+    entries: Lru<K, Arc<FrameBuffer>>,
     bytes: usize,
 }
 /// One byte budget across all frame numbers. Contention is a cache miss.
-pub(crate) struct Preview {
-    frames: Mutex<Frames>,
+pub(crate) struct Preview<K = u64> {
+    frames: Mutex<Frames<K>>,
     limit: usize,
 }
-impl Preview {
+impl Preview<FrameKey> {
+    pub fn cached_frames(&self, scene: u64) -> Vec<i64> {
+        self.frames
+            .lock()
+            .entries
+            .keys()
+            .filter(|k| k.scene == scene)
+            .map(|k| k.frame)
+            .collect()
+    }
+}
+impl<K: Copy + Eq + std::hash::Hash> Preview<K> {
     pub(crate) fn bytes(&self) -> usize {
         self.frames.lock().bytes
     }
     pub fn new(limit: usize) -> Self {
         Self {
-            frames: Mutex::default(),
+            frames: Mutex::new(Frames {
+                entries: Default::default(),
+                bytes: 0,
+            }),
             limit,
         }
     }
-    pub fn get(&self, key: u64) -> Option<Arc<FrameBuffer>> {
+    pub fn get(&self, key: K) -> Option<Arc<FrameBuffer>> {
         let mut cache = self.frames.try_lock()?;
         let f = cache.entries.remove(key)?;
         cache.entries.push(key, f.clone());
         Some(f)
     }
-    pub fn put(&self, key: u64, f: Arc<FrameBuffer>) {
+    pub fn put(&self, key: K, f: Arc<FrameBuffer>) {
         let size = f.rgba8.capacity();
         if size > self.limit {
             return;
@@ -44,7 +64,7 @@ impl Preview {
         cache.bytes += size;
         cache.entries.push(key, f);
     }
-    pub fn store_copy(&self, key: u64, f: &FrameBuffer) {
+    pub fn store_copy(&self, key: K, f: &FrameBuffer) {
         let size = f.rgba8.len();
         if size > self.limit {
             return;

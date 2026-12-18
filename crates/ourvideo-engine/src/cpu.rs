@@ -82,7 +82,7 @@ fn pixel(f: &FrameBuffer, x: i32, y: i32) -> Pixel {
     let j = (y as usize * f.width as usize + x as usize) * 4;
     std::array::from_fn(|i| f.rgba8[j + i] as f32 / 255.)
 }
-fn sample(f: &FrameBuffer, x: f32, y: f32) -> Pixel {
+pub(crate) fn sample(f: &FrameBuffer, x: f32, y: f32) -> Pixel {
     if !(x >= -1. && y >= -1. && x < f.width as f32 && y < f.height as f32) {
         return [0.; 4];
     }
@@ -118,6 +118,23 @@ fn lookup(c: Color, p: &[f32]) -> Color {
         }
     }
     out
+}
+pub(crate) fn composite_pixel(s: Pixel, b: Pixel, m: i32) -> Pixel {
+    let c = straight(s);
+    match m {
+        0 => std::array::from_fn(|i| s[i] + b[i] * (1. - s[3])),
+        17 => b.map(|x| x * s[3]),
+        _ => {
+            let v = blend(straight(b), c, m);
+            std::array::from_fn(|i| {
+                if i == 3 {
+                    s[3] + b[3] * (1. - s[3])
+                } else {
+                    s[i] * (1. - b[3]) + b[i] * (1. - s[3]) + s[3] * b[3] * v[i]
+                }
+            })
+        }
+    }
 }
 fn shade(
     f: &FrameBuffer,
@@ -157,18 +174,7 @@ fn shade(
     let m = p[0] as i32;
     let (x, y) = (x as f32, y as f32);
     match m {
-        0 => std::array::from_fn(|i| s[i] + b[i] * (1. - s[3])),
-        17 => b.map(|x| x * s[3]),
-        1..=16 => {
-            let v = blend(straight(b), c, m);
-            std::array::from_fn(|i| {
-                if i == 3 {
-                    s[3] + b[3] * (1. - s[3])
-                } else {
-                    s[i] * (1. - b[3]) + b[i] * (1. - s[3]) + s[3] * b[3] * v[i]
-                }
-            })
-        }
+        0..=17 => composite_pixel(s, b, m),
         19 => {
             let (u, v) = (x + 0.5 - p[5], y + 0.5 - p[6]);
             sample(

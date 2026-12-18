@@ -16,12 +16,25 @@ mod media_path;
 mod output;
 mod preview;
 mod raster;
+mod scene_hash;
 mod scene_render;
 pub use animation::*;
 mod cpu;
 mod gpu;
 mod ofx;
+pub use gpu::ViewportSurface;
 use gpu::{Backend, Gpu, Surface};
+use preview::FrameKey;
+
+/// CPU submission latency. GPU execution continues asynchronously.
+#[derive(Clone, Copy, Debug)]
+pub struct ViewportFrameStats {
+    pub width: u32,
+    pub height: u32,
+    pub cached: bool,
+    pub elapsed_ms: f32,
+    pub resolution_div: u32,
+}
 pub use ofx::*;
 
 fn err(e: impl Into<String>) -> OurVideoError {
@@ -59,20 +72,42 @@ impl Default for EngineConfig {
 pub struct RenderEngine {
     indices: Mutex<Option<(u64, Arc<index::Indices>)>>,
     audio: Mutex<audio::AudioCache>,
-    preview: preview::Preview,
+    preview: preview::Preview<FrameKey>,
     raster: preview::Preview,
     gpu: Mutex<Option<Gpu>>,
     ofx: Mutex<Option<OfxHostBridge>>,
     config: EngineConfig,
 }
 impl RenderEngine {
-    /// Require GPU timestamp queries. Normal renders do not allocate queries.
-    pub fn new_profiled(config: EngineConfig) -> Result<Self> {
-        let gpu = pollster::block_on(Gpu::create(config.gpu_cache_bytes, true))?;
-        let mut engine = Self::new(EngineConfig { use_gpu: false, ..config })?;
+    /// Use the host renderer's device and its matching queue.
+    pub fn new_with_wgpu(
+        config: EngineConfig,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        adapter_name: String,
+    ) -> Result<Self> {
+        let gpu = pollster::block_on(Gpu::with_device(
+            config.gpu_cache_bytes,
+            false,
+            device,
+            queue,
+            adapter_name,
+        ))?;
+        Self::with_gpu(config, gpu)
+    }
+    fn with_gpu(config: EngineConfig, gpu: Gpu) -> Result<Self> {
+        let mut engine = Self::new(EngineConfig {
+            use_gpu: false,
+            ..config
+        })?;
         *engine.gpu.get_mut() = Some(gpu);
         engine.config.use_gpu = true;
         Ok(engine)
+    }
+    /// Require GPU timestamp queries. Normal renders do not allocate queries.
+    pub fn new_profiled(config: EngineConfig) -> Result<Self> {
+        let gpu = pollster::block_on(Gpu::create(config.gpu_cache_bytes, true))?;
+        Self::with_gpu(config, gpu)
     }
     /// Last uncached frame's GPU commands, including uploads and all passes
     /// across OFX boundaries, excluding CPU work and output readbacks.
@@ -94,8 +129,8 @@ impl RenderEngine {
         Ok(Self {
             indices: Mutex::default(),
             audio: Mutex::default(),
-            preview: preview::Preview::new(config.ram_cache_bytes / 4 * 3),
-            raster: preview::Preview::new(config.ram_cache_bytes / 4),
+            preview: preview::Preview::new(config.ram_cache_bytes / 4),
+            raster: preview::Preview::new(config.ram_cache_bytes / 4 * 3),
             gpu: Mutex::new(gpu),
             ofx: Mutex::new(None),
             config,
@@ -127,7 +162,10 @@ impl RenderEngine {
         }
         // A failed replacement can already have unloaded the old instance.
         let plugin = b.as_mut().unwrap().load_plugin(path);
-        self.preview = preview::Preview::new(self.config.ram_cache_bytes / 4 * 3);
+        self.preview = preview::Preview::new(self.config.ram_cache_bytes / 4);
+        if let Some(g) = self.gpu.get_mut() {
+            g.clear_viewports();
+        }
         plugin
     }
 }

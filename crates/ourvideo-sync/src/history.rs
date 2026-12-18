@@ -123,7 +123,7 @@ impl SyncEngine {
                 &receipt,
                 &change.before,
                 &change.after,
-                false,
+                None,
             )?;
         }
         self.install(Arc::new(state));

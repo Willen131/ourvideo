@@ -82,14 +82,39 @@ fn solids(x:vec2i)->vec4f{
     }
     return dst;
 }
+// Preserve both RGBA8 round trips (paint, then transformed layer) and
+// bilinear sampling without materializing a full ellipse texture.
+fn ellipse(i:vec2i,dims:vec2i)->vec4f{
+    if any(i<vec2i(0)) || any(i>=dims){return vec4f(0.);}
+    let halfSize=vec2f(p[8],p[9]);
+    let pos=vec2f(i)+.5-vec2f(dims)*.5;
+    let d=(length(pos/halfSize)-1.)*min(halfSize.x,halfSize.y);
+    let fill=rgba8(vec4f(p[11],p[12],p[13],1.)*(p[14]*clamp(.5-d,0.,1.)));
+    if p[10]<=0. {return fill;}
+    let a=p[18]*clamp(.5+p[10]*.5-abs(d),0.,1.);
+    return rgba8(fill*(1.-a)+vec4f(p[15],p[16],p[17],1.)*a);
+}
+fn sampleEllipse(q:vec2f)->vec4f{
+    let dims=vec2i(textureDimensions(src));
+    let i=vec2i(floor(q));let f=fract(q);
+    let a=ellipse(i,dims);
+    if all(f==vec2f(0.)){return a;}
+    return mix(mix(a,ellipse(i+vec2i(1,0),dims),f.x),
+               mix(ellipse(i+vec2i(0,1),dims),ellipse(i+vec2i(1,1),dims),f.x),f.y);
+}
 fn run(x:vec2i)->vec4f{
     let op=i32(p[0]);let xy=vec2f(x);
     if op==31{return solids(x);}
     if op==18{return vec4f(p[1],p[2],p[3],1.)*p[4];}
-    if op==19{
+    if op==19 || op==32 || op==33{
         let pos=xy+.5-vec2f(p[5],p[6]);
         let uv=vec2f(dot(pos,vec2f(p[1],p[3])),dot(pos,vec2f(p[2],p[4])));
-        return sampleAt(uv+vec2f(textureDimensions(src))*.5-.5)*p[7];
+        let q=uv+vec2f(textureDimensions(src))*.5-.5;
+        if op==19{return sampleAt(q)*p[7];}
+        var layer:vec4f;
+        if op==32 {layer=sampleEllipse(q);} else {layer=sampleAt(q);}
+        let fg=rgba8(layer*p[7]);
+        return fg+textureLoad(back,x,0)*(1.-fg.a);
     }
     if op==24 {
         // Pixel-center UV * map size, with exact integer rounding at texel edges.

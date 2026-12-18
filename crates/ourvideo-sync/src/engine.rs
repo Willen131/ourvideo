@@ -44,6 +44,7 @@ pub struct SyncEngine {
     pub(crate) scene: Arc<SceneIr>,
     pub(crate) config: SyncConfig,
     pub(crate) history: History,
+    journal_index: journal::BatchIndex,
     pub(crate) scheduler: BakeScheduler,
     pub(crate) swaps: OnceLock<hotswap::SwapIndex>,
 }
@@ -84,6 +85,7 @@ impl SyncEngine {
             swaps: OnceLock::new(),
             config,
             history: History::default(),
+            journal_index: journal::BatchIndex::default(),
         })
     }
     pub fn config(&self) -> &SyncConfig {
@@ -184,7 +186,7 @@ impl SyncEngine {
                 &receipt,
                 &self.scene,
                 &next,
-                true,
+                Some(&mut self.journal_index),
             )?;
         }
         if applied_ops > 0 {
@@ -210,6 +212,27 @@ impl SyncEngine {
     pub(crate) fn replace_scene(&mut self, next: Arc<SceneIr>) {
         self.swaps.take();
         self.scene = next;
+    }
+
+    /// Commit one validated GUI edit, retaining pending bakes for unchanged generators.
+    pub fn edit_gui_scene<F>(&mut self, mutate: F) -> Result<u64>
+    where
+        F: FnOnce(&mut SceneIr) -> Result<()>,
+    {
+        let mut next = (*self.scene).clone();
+        mutate(&mut next)?;
+        next.validate()?;
+        next.mutation_epoch = self.mutation_epoch();
+        advance(&mut next, MutationOrigin::Gui)?;
+        let after = Arc::new(next);
+        self.record_edit(Change {
+            label: "GUI Scene Edit".into(),
+            batch: None,
+            before: self.scene.clone(),
+            after: after.clone(),
+        });
+        self.install(after);
+        Ok(self.mutation_epoch())
     }
 
     /// Validated GUI-only non-generator layer edit (switches, keyframe drags, lock toggles)

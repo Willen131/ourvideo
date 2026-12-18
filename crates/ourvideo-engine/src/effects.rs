@@ -83,6 +83,7 @@ impl RenderEngine {
         layer: &Layer,
         frame: i64,
         scene: &SceneIr,
+        div: u32,
     ) -> Result<Surface> {
         for fx in layer.effects.iter().filter(|fx| fx.enabled) {
             let p = &fx.params;
@@ -93,7 +94,7 @@ impl RenderEngine {
                     .filter(|x| x.is_finite())
                     .unwrap_or(d)
             };
-            let radius = get("radius", get("length", 6.)).round().clamp(0., 128.);
+            let radius = (get("radius", get("length", 6.)).clamp(0., 128.) / div as f32).round();
             use EffectKind::*;
             s = match fx.kind {
                 GaussianBlur | Glow => {
@@ -165,7 +166,11 @@ impl RenderEngine {
                     b.apply(
                         &s,
                         map.as_ref(),
-                        &[24., get("amountX", a), get("amountY", a)],
+                        &[
+                            24.,
+                            get("amountX", a) / div as f32,
+                            get("amountY", a) / div as f32,
+                        ],
                     )?
                 }
                 ChromaKey => {

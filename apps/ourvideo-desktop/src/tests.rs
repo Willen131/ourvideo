@@ -13,6 +13,8 @@ fn dir() -> PathBuf {
 fn setup() -> (SyncEngine, Editor) {
     let mut s = starter();
     let c = s.active_comp_mut().unwrap();
+    // Start editing tests without the Orbit demo effect.
+    c.layers[0].effects.clear();
     c.width = 112;
     c.height = 64;
     let ed = Editor {
@@ -188,20 +190,9 @@ fn missing_composition_recovers_selection() {
     assert!(current_comp(&s, &mut cid).is_err());
 }
 #[test]
-fn speed_handles_keep_direction_and_nonzero_slope() {
-    for (incoming, sign) in [(true, -1.), (false, 1.)] {
-        for dx in [0., sign * 0.00001, -sign * 0.2] {
-            let h = timeline::speed_handle(incoming, dx, 5., 2.);
-            assert_eq!(h.dx, sign * 1e-3);
-            assert_eq!(h.dy.signum(), sign);
-            assert!((2. * h.dy / h.dx - 5.).abs() < 1e-9);
-        }
-    }
-}
-#[test]
 fn switches_clear_only_the_layer_lock_and_preserve_bakes() {
     let (mut e, _) = setup();
-    assert!(timeline::human_badge(first(&e)));
+    assert!(ae_timeline::human_badge(first(&e)));
     smart(&mut e);
     let before = first(&e).clone();
     let toggle = |e: &mut SyncEngine, path| {
@@ -209,10 +200,10 @@ fn switches_clear_only_the_layer_lock_and_preserve_bakes() {
             .unwrap()
     };
     toggle(&mut e, "locked");
-    assert!(first(&e).locked && timeline::human_badge(first(&e)));
+    assert!(first(&e).locked && ae_timeline::human_badge(first(&e)));
     toggle(&mut e, "locked");
     assert_eq!(first(&e), &before);
-    assert!(!timeline::human_badge(first(&e)));
+    assert!(!ae_timeline::human_badge(first(&e)));
     e.undo().unwrap();
     assert!(first(&e).locked);
     e.redo().unwrap();
@@ -224,12 +215,12 @@ fn switches_clear_only_the_layer_lock_and_preserve_bakes() {
     let l = first(&e);
     assert!(!l.enabled && l.solo && l.shy && !l.locked);
     assert!(!l.property_locks.contains_key("locked"));
-    assert!(l.is_property_human_locked("solo") && timeline::human_badge(l));
+    assert!(l.is_property_human_locked("solo") && ae_timeline::human_badge(l));
     assert_eq!(l.smart_precomp, before.smart_precomp);
     assert!(e.drain_due_bakes(due()).is_empty());
     let c = e.scene().active_comp().unwrap();
     assert_eq!(
-        timeline::timeline_span(e.scene(), c),
+        edit::bounds(e.scene(), c, first(&e)),
         -24..c.duration_frames + 24
     );
 }
@@ -336,8 +327,8 @@ fn debounce_and_handle_trim() {
 fn seven_effects_apply_and_lock() {
     let (mut e, _) = setup();
     let id = first(&e).id.clone();
-    for (kind, _) in controls::BUILTINS {
-        let effect = controls::effect(kind, None);
+    for (kind, _) in effect_controls_panel::BUILTINS {
+        let effect = effect_controls_panel::effect(kind, None);
         commit(
             &mut e,
             vec![CommandOp::UpsertEffect {
@@ -379,7 +370,7 @@ fn native_ofx_render() {
             .load_ofx_plugin(&cache().join("ofx").join(name))
             .unwrap();
         assert!(!info.params.is_empty());
-        let fx = controls::effect(EffectKind::OfxPlugin, Some(&info));
+        let fx = effect_controls_panel::effect(EffectKind::OfxPlugin, Some(&info));
         s.active_comp_mut().unwrap().layers[0].effects.push(fx);
         assert_eq!(
             engine.render_frame(&s, "comp_main", 0).unwrap().rgba8.len(),
@@ -452,7 +443,7 @@ fn tcp_auth_preview_and_frame_boundary() {
         CommandOp::UpsertEffect {
             comp_id: c.id.clone(),
             layer_id: id.clone(),
-            effect: controls::effect(EffectKind::Glow, None),
+            effect: effect_controls_panel::effect(EffectKind::Glow, None),
         },
     ];
     commit(&mut e, ops).unwrap();
@@ -630,7 +621,7 @@ fn live_baker_essential_controls() {
         CommandOp::UpsertEffect {
             comp_id: cid.clone(),
             layer_id: id.clone(),
-            effect: controls::effect(EffectKind::ColorCurves, None),
+            effect: effect_controls_panel::effect(EffectKind::ColorCurves, None),
         },
     ];
     commit(&mut sync, ops).unwrap();
@@ -689,4 +680,384 @@ fn nearest_key_checks_both_neighbors_and_outer_edges() {
         assert_eq!(keys.nearest(x, target), Some(expected));
     }
     assert_eq!(Prop::Rotation.track(first(&sync), 0).nearest(x, 10.), None);
+}
+
+#[cfg(windows)]
+mod stage5 {
+    use super::*;
+    use crate::{
+        ae_state::{PreviewResolution, SnapshotScenario},
+        ae_timeline::ScrollProbe,
+    };
+    use std::collections::BTreeSet;
+
+    fn rss() -> usize {
+        // PROCESS_MEMORY_COUNTERS has two DWORDs followed by eight SIZE_T values.
+        #[repr(C)]
+        #[derive(Default)]
+        struct Counters {
+            size: u32,
+            faults: u32,
+            peak: usize,
+            working_set: usize,
+            rest: [usize; 6],
+        }
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentProcess() -> isize;
+            fn K32GetProcessMemoryInfo(process: isize, counters: *mut Counters, size: u32) -> i32;
+        }
+        let mut c = Counters {
+            size: size_of::<Counters>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: the pseudo-handle is valid in this process and c has the Win32 layout.
+        assert_ne!(
+            unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, c.size) },
+            0
+        );
+        c.working_set
+    }
+    fn composition() -> SceneIr {
+        let mut scene = SceneIr::new_default("AE interactive stress");
+        let c = scene.active_comp_mut().unwrap();
+        assert_eq!((c.width, c.height, c.fps), (1920, 1080, FrameRate::FPS_60));
+        let templates = local_templates();
+        c.layers.clear();
+        for i in 0..120 {
+            let kind = match i % 30 {
+                0 => LayerKind::Adjustment,
+                1 => LayerKind::Text,
+                2..=5 => LayerKind::Shape,
+                6 => LayerKind::SmartPrecomp,
+                _ => LayerKind::Solid,
+            };
+            let mut l = layer(c, kind, Some(&templates[0]));
+            if let Some(t) = &mut l.text_spec {
+                t.text = format!("Layer {i}");
+            }
+            if let Some(shape) = &mut l.shape_spec {
+                shape.shape_kind = "ellipse".into();
+            }
+            if kind == LayerKind::Adjustment {
+                let mut curves = effect_controls_panel::effect(EffectKind::ColorCurves, None);
+                curves.params.insert("contrast".into(), json!(1.1));
+                l.effects.push(curves);
+                l.effects
+                    .push(effect_controls_panel::effect(EffectKind::ChromaKey, None));
+            }
+            let x = 80. + (i % 12) as f64 * 160.;
+            let y = 54. + (i / 12) as f64 * 108.;
+            for frame in [0, 60, 120] {
+                let p = frame as f64 / 60.;
+                let scale = if kind == LayerKind::Solid {
+                    6. + p
+                } else {
+                    70. + p * 10.
+                };
+                let key = |value| {
+                    serde_json::from_value::<Vec2Keyframe>(json!({"frame":frame,"value":value}))
+                        .unwrap()
+                };
+                let scalar = |value| {
+                    serde_json::from_value::<ScalarKeyframe>(json!({"frame":frame,"value":value}))
+                        .unwrap()
+                };
+                l.transform
+                    .position
+                    .keyframes
+                    .push(key([x + p * 22., y - p * 12.]));
+                l.transform.scale.keyframes.push(key([scale, scale]));
+                l.transform.rotation.keyframes.push(scalar(p * 25.));
+                l.transform.opacity.keyframes.push(scalar(70. + p * 10.));
+            }
+            if i % 2 == 0 {
+                l.transform.opacity.locked_by = Some(LockOwner::Human);
+            }
+            c.layers.push(l);
+        }
+        scene
+    }
+
+    fn desktop(ctx: &egui::Context, scene: SceneIr) -> Studio {
+        let instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            ..Default::default()
+        }))
+        .unwrap();
+        assert_ne!(adapter.get_info().device_type, wgpu::DeviceType::Cpu);
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default(), None)).unwrap();
+        let renderer = eframe::egui_wgpu::Renderer::new(
+            &device,
+            wgpu::TextureFormat::Bgra8Unorm,
+            None,
+            1,
+            false,
+        );
+        let rt = Runtime::new_with_wgpu(
+            scene,
+            0,
+            device,
+            queue,
+            adapter.get_info().name,
+            Arc::new(egui::epaint::mutex::RwLock::new(renderer)),
+        )
+        .unwrap();
+        let mut app = Studio::new(
+            ctx,
+            rt,
+            None,
+            None,
+            Default::default(),
+            SnapshotScenario::Default,
+        );
+        {
+            let sync = app.rt.sync.read();
+            let c = sync.scene().active_comp().unwrap();
+            app.ed.select(&c.layers[1].id);
+            for l in &c.layers {
+                let t = app.ae.twirl_mut(&l.id);
+                t.expanded = true;
+                t.transform_open = true;
+                t.effects_open = !l.effects.is_empty();
+                t.essential_open = l.smart_precomp.is_some();
+                t.separate_dimensions = true;
+            }
+        }
+        app
+    }
+
+    fn chaos(
+        mut client: ControlClient,
+        original: Arc<SceneIr>,
+        ticks: crossbeam_channel::Receiver<usize>,
+    ) -> Value {
+        let c = original.active_comp().unwrap();
+        let mut reads = BTreeSet::new();
+        let mut blocked = 0;
+        let mut accepted = 0;
+        for (i, pair) in c.layers.chunks_exact(2).enumerate() {
+            assert_eq!(ticks.recv_timeout(Duration::from_secs(10)).unwrap(), 2 * i);
+            let locked = &pair[0];
+            let editable = &pair[1];
+            let batch = json!({
+                "origin": "agent", "batchId": format!("scrub-{i}"),
+                "label": "Opacity", "atomic": true,
+                "ops": [
+                    Prop::Opacity.set(c, editable, 60, [30., 0.], true),
+                    Prop::Opacity.set(c, locked, 60, [0., 0.], true)
+                ]
+            });
+            let receipt = client.call("command.batch", batch).unwrap();
+            assert_eq!(receipt["postEpoch"], original.mutation_epoch + i as u64 + 1);
+            assert_eq!(receipt["appliedOps"], 1);
+            assert_eq!(
+                receipt["skippedHumanLocks"],
+                json!([format!("{}.transform.opacity", locked.id)])
+            );
+            accepted += receipt["appliedOps"].as_u64().unwrap();
+            blocked += receipt["skippedHumanLocks"].as_array().unwrap().len();
+            let gui = client.call("gui.state", json!({})).unwrap();
+            assert_eq!(gui["compId"], c.id);
+            let playhead = gui["playheadFrame"].as_i64().unwrap();
+            assert!((0..120).contains(&playhead));
+            reads.insert(playhead);
+        }
+        assert_eq!((accepted, blocked), (60, 60));
+        assert!(reads.len() > 1);
+        json!({"applied":accepted,"blocked":blocked,"guiReads":60,"distinctPlayheads":reads.len(),"lastPlayhead":reads.last()})
+    }
+
+    fn percentile(mut values: Vec<f64>) -> Value {
+        values.sort_by(f64::total_cmp);
+        let p = |n: usize| values[(n * values.len()).div_ceil(100) - 1];
+        json!({"p50":p(50),"p95":p(95),"p99":p(99)})
+    }
+
+    fn memory(engine: &RenderEngine, frame: usize) -> Value {
+        let (ram, gpu) = engine.cache_usage_bytes();
+        let mib = |n: usize| n as f64 / 1048576.;
+        json!({"frame":frame,"rssMiB":mib(rss()),"ramCacheMiB":mib(ram),"gpuPoolMiB":mib(gpu)})
+    }
+
+    fn scrub(ctx: &egui::Context, app: &mut Studio, frame: usize) -> (ScrollProbe, f64, f64, f64) {
+        app.ed.frame = frame as i64;
+        app.ed.graph = frame % 2 == 1;
+        // Simulate a drag across the menu's non-interactive logo area. The
+        // production adaptive-preview logic must choose the actual divisor.
+        app.ae.preview_resolution = PreviewResolution::Full;
+        app.ae.overlays.fast_preview_adaptive = true;
+        let phase = frame % 4;
+        let pos = pos2([24., 2., 14., 24.][phase], 2.);
+        let mut events = vec![egui::Event::PointerMoved(pos)];
+        if phase < 2 {
+            events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: phase == 1,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        let fraction = [0., 0.5, 1.][frame % 3];
+        ctx.data_mut(|d| {
+            d.insert_temp(
+                ScrollProbe::id(),
+                ScrollProbe {
+                    fraction,
+                    ..Default::default()
+                },
+            )
+        });
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1520., 954.))),
+            events,
+            ..Default::default()
+        };
+        app.panel_time = Duration::ZERO;
+        let start = Instant::now();
+        let output = ctx.run(input, |ctx| app.update_egui(ctx));
+        let paint = Instant::now();
+        let meshes = ctx.tessellate(output.shapes, output.pixels_per_point);
+        let ui = (app.panel_time + paint.elapsed()).as_secs_f64() * 1000.;
+        let combined = start.elapsed().as_secs_f64() * 1000.;
+        assert!(
+            !meshes.is_empty() && app.texture.is_some(),
+            "{}",
+            app.status
+        );
+        let size = if phase < 2 { (1920, 1080) } else { (960, 540) };
+        assert_eq!(app.rt.viewport_size(), Some(size), "frame {frame}");
+        let probe = ctx.data(|d| d.get_temp::<ScrollProbe>(ScrollProbe::id()).unwrap());
+        assert!(probe.total >= 840 && (1..=25).contains(&probe.rows.len()));
+        assert!(
+            probe
+                .rows
+                .contains(&(((probe.total - 1) as f32 * fraction) as usize))
+        );
+        (probe, ui, app.last_render_ms as f64, combined)
+    }
+
+    #[test]
+    fn stage5_ae_120_layer_scrub_and_mcp_chaos() {
+        let ctx = egui::Context::default();
+        let mut app = desktop(&ctx, composition());
+        let original = app.rt.sync.read().snapshot();
+        let config = app.rt.sync.read().config().clone();
+        // Initialize glyphs, both resolutions and pipelines on frames outside the measured range.
+        for f in 120..124 {
+            scrub(&ctx, &mut app, f);
+        }
+        app.rt.gui.write().playhead_frame = 0;
+        let tokens = std::env::var_os("OURVIDEO_TOKEN_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| cache().join("control"));
+        let client = ControlClient::connect(app.rt.server.port(), &tokens).unwrap();
+        let mut samples = vec![memory(&app.rt.engine, 0)];
+        let before = original.clone();
+        // Keep edits concurrent throughout the scrub, without making the GUI
+        // wait for an RPC to complete between frames.
+        let (tick, ticks) = crossbeam_channel::unbounded();
+        let worker = std::thread::spawn(move || chaos(client, before, ticks));
+        let mut epochs = BTreeSet::new();
+        let mut peak = 0;
+        let mut rows = 0;
+        let mut ui = Vec::new();
+        let mut gpu = Vec::new();
+        let mut total = Vec::new();
+        let mut timings = Vec::with_capacity(120);
+        let limits = EngineConfig::default();
+        for frame in 0..120 {
+            if frame % 2 == 0 {
+                tick.send(frame).unwrap();
+            }
+            let (probe, layout, submit, combined) = scrub(&ctx, &mut app, frame);
+            peak = peak.max(probe.rows.len());
+            rows = probe.total;
+            epochs.insert(probe.epoch);
+            ui.push(layout);
+            gpu.push(submit);
+            total.push(combined);
+            timings.push(json!({
+                "frame": frame, "epoch": probe.epoch, "rows": probe.rows.len(),
+                "uiMs": layout, "submitMs": submit, "combinedMs": combined
+            }));
+            let (ram, vram) = app.rt.engine.cache_usage_bytes();
+            assert!(ram <= limits.ram_cache_bytes && vram <= limits.gpu_cache_bytes);
+            if (frame + 1) % 60 == 0 {
+                samples.push(memory(&app.rt.engine, frame + 1));
+            }
+        }
+        let mcp = worker.join().unwrap();
+        assert!(epochs.len() > 1 && mcp["lastPlayhead"].as_i64().unwrap() >= 117);
+        let scene = app.rt.sync.read().snapshot();
+        scene.validate().unwrap();
+        assert_eq!(scene.mutation_epoch, original.mutation_epoch + 60);
+        let layers = &scene.active_comp().unwrap().layers;
+        assert_eq!(layers.len(), 120);
+        for (i, l) in layers.iter().enumerate() {
+            if i % 2 == 0 {
+                assert_eq!(l, &original.active_comp().unwrap().layers[i]);
+            } else {
+                assert_eq!(l.transform.opacity.keyframes[1].value, 30.);
+            }
+        }
+        #[derive(serde::Deserialize)]
+        struct Record {
+            before: SceneIr,
+            after: SceneIr,
+        }
+        let mut count = 0;
+        for line in BufReader::new(fs::File::open(&config.journal_path).unwrap()).lines() {
+            let rec: Record = serde_json::from_str(&line.unwrap()).unwrap();
+            rec.before.validate().unwrap();
+            rec.after.validate().unwrap();
+            assert_eq!(rec.before.mutation_epoch, original.mutation_epoch + count);
+            count += 1;
+            assert_eq!(rec.after.mutation_epoch, original.mutation_epoch + count);
+            for (a, b) in rec
+                .after
+                .active_comp()
+                .unwrap()
+                .layers
+                .iter()
+                .zip(&original.active_comp().unwrap().layers)
+                .step_by(2)
+            {
+                assert_eq!(a, b);
+            }
+        }
+        assert_eq!(count, 60);
+        let report = json!({
+            "adapter": app.rt.gpu, "frames": total.len(), "full": 60, "adaptiveHalf": 60,
+            "layers": layers.len(), "virtualRows": rows, "maxRowsDrawn": peak,
+            "rowIndexEpochs": epochs.len(), "lastVisibleEpoch": epochs.last(),
+            "mcp": mcp, "humanOverwrites": 0, "validatedJournalEntries": count,
+            "memory": samples, "uiLayoutPaintMs": percentile(ui),
+            "viewportSubmitMs": percentile(gpu), "combinedMs": percentile(total)
+        });
+        let logs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../_work/logs");
+        fs::create_dir_all(&logs).unwrap();
+        fs::write(
+            logs.join("ae-stage5-metrics.json"),
+            serde_json::to_vec_pretty(&report).unwrap(),
+        )
+        .unwrap();
+        println!("{report}");
+        fs::write(
+            logs.join("ae-stage5-frames.json"),
+            serde_json::to_vec(&timings).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            samples[2]["rssMiB"].as_f64().unwrap() - samples[1]["rssMiB"].as_f64().unwrap() < 256.
+        );
+        if !cfg!(debug_assertions) {
+            assert!(
+                report["combinedMs"]["p95"].as_f64().unwrap() < 16.6,
+                "{report}"
+            );
+        }
+    }
 }

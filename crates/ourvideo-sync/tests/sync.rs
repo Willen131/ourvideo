@@ -184,6 +184,27 @@ fn atomic_undo_redo_and_durable_rollback() {
     assert_eq!(e.mutation_epoch(), 4);
 }
 #[test]
+fn journal_index_detects_other_writers_and_incomplete_tails() {
+    let dir = Project::new();
+    let mut first = dir.engine();
+    let mut other = SyncEngine::new(first.scene().clone(), dir.config()).unwrap();
+    let edit = |id: &str| batch(id, vec![opacity(B, 31., None)]);
+    first.apply_batch(Agent, edit("one")).unwrap();
+    other.apply_batch(Agent, edit("two")).unwrap();
+    assert!(first.apply_batch(Agent, edit("two")).is_err());
+    fs::OpenOptions::new()
+        .append(true)
+        .open(dir.config().journal_path)
+        .unwrap()
+        .write_all(b"{\"receipt\":")
+        .unwrap();
+    first.apply_batch(Agent, edit("three")).unwrap();
+    assert!(other.apply_batch(Agent, edit("three")).is_err());
+    assert!(other.apply_batch(Agent, edit("one")).is_err());
+    assert!(first.recover_batch("three").is_ok());
+}
+
+#[test]
 fn rollback_after_restart_and_crash_tail() {
     let dir = Project::new();
     let mut e = dir.engine();
@@ -256,6 +277,87 @@ fn slider(n: i64) -> CommandOp {
         value: json!(n),
     }
 }
+#[test]
+fn gui_scene_edit_preserves_history_and_pending_bake_deadline() {
+    let dir = Project::new();
+    let mut sync = smart(&dir);
+    let original = sync.snapshot();
+    let earliest = Instant::now() + sync.config().debounce;
+    let prior = sync.apply_command(Agent, slider(42)).unwrap();
+    let deadline = Instant::now() + sync.config().debounce;
+    let hash = get(&sync, B)
+        .smart_precomp
+        .as_ref()
+        .unwrap()
+        .content_hash
+        .clone();
+    let epoch = sync
+        .edit_gui_scene(|scene| {
+            let mut comp = scene.active_comp()?.clone();
+            comp.id = "extra".into();
+            comp.layers.clear();
+            scene.compositions.insert(comp.id.clone(), comp);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(epoch, prior.epoch + 1);
+    assert_eq!(sync.last_origin(), Gui);
+    assert!(sync.scene().compositions.contains_key("extra"));
+    assert!(
+        sync.drain_due_bakes(earliest - Duration::from_nanos(1))
+            .is_empty()
+    );
+    assert_eq!(
+        sync.drain_due_bakes(deadline),
+        [BakeJob {
+            comp_id: C.into(),
+            layer_id: B.into(),
+            content_hash: hash,
+        }]
+    );
+
+    assert_eq!(sync.undo().unwrap().remaining_undo, 1);
+    assert!(!sync.scene().compositions.contains_key("extra"));
+    let edited = sync.snapshot();
+    assert_eq!(
+        get(&sync, B).smart_precomp.as_ref().unwrap().props["size"],
+        42
+    );
+    assert_eq!(sync.undo().unwrap().remaining_undo, 0);
+    assert_eq!(sync.scene().compositions, original.compositions);
+    sync.redo().unwrap();
+    assert_eq!(sync.scene().compositions, edited.compositions);
+    sync.redo().unwrap();
+    assert!(sync.scene().compositions.contains_key("extra"));
+}
+
+#[test]
+fn invalid_gui_scene_edit_keeps_redo_until_a_valid_branch() {
+    let dir = Project::new();
+    let mut sync = dir.engine();
+    sync.apply_command(Gui, opacity(L, 25., None)).unwrap();
+    sync.undo().unwrap();
+    let before = sync.snapshot();
+    let invalid = sync.edit_gui_scene(|scene| {
+        scene.active_comp_id.clear();
+        Ok(())
+    });
+    assert!(invalid.is_err());
+    assert!(Arc::ptr_eq(&before, &sync.snapshot()));
+    sync.redo().unwrap();
+    sync.undo().unwrap();
+    let previous_epoch = sync.mutation_epoch();
+    let epoch = sync
+        .edit_gui_scene(|scene| {
+            scene.mutation_epoch = 0;
+            scene.active_comp_mut()?.name = "Renamed".into();
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(epoch, previous_epoch + 1);
+    assert!(sync.redo().is_err());
+}
+
 #[test]
 fn latest_generator_job_per_layer_and_undo() {
     let dir = Project::new();

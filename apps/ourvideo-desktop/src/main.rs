@@ -1,12 +1,21 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod actions;
+mod ae_state;
+mod ae_timeline;
+mod effect_controls_panel;
+mod graph_editor;
+mod icons;
+mod project_panel;
+mod scrub;
+mod side_panels;
+mod theme;
+mod topbar;
 mod canvas;
-mod controls;
 mod edit;
 mod runtime;
 mod studio;
 #[cfg(test)]
 mod tests;
-mod timeline;
 use edit::*;
 use ourvideo_core::*;
 use ourvideo_engine::{EngineConfig, OfxPluginInfo, RenderEngine};
@@ -36,6 +45,7 @@ fn main() -> anyhow::Result<()> {
         .try_init();
     let mut args = std::env::args_os().skip(1);
     let mut port = std::env::var("OURVIDEO_CONTROL_PORT").unwrap_or_else(|_| "47010".into());
+    let mut scenario = ae_state::SnapshotScenario::Default;
     let (mut project, mut snapshot) = (None, None);
     while let Some(arg) = args.next() {
         let value = args
@@ -45,6 +55,7 @@ fn main() -> anyhow::Result<()> {
             Some("--project") => project = Some(PathBuf::from(value)),
             Some("--control-port") => port = value.to_string_lossy().into_owned(),
             Some("--snapshot-png") => snapshot = Some(PathBuf::from(value)),
+            Some("--snapshot-scenario") => scenario = ae_state::SnapshotScenario::from_str(&value.to_string_lossy()).ok_or_else(|| anyhow::anyhow!("Unknown snapshot scenario {value:?}"))?,
             _ => anyhow::bail!("Unknown argument {arg:?}"),
         }
     }
@@ -52,7 +63,7 @@ fn main() -> anyhow::Result<()> {
     let scene = match &project {
         Some(p) if p.exists() => load(p)?,
         Some(p) => SceneIr::new_default(p.file_stem().unwrap_or_default().to_string_lossy()),
-        None => starter(),
+        None => starter_for(scenario),
     };
     let large = icon(include_bytes!("../../../assets/branding/ourvideo-256.png"))?;
     let small = icon(include_bytes!("../../../assets/branding/ourvideo-32.png"))?;
@@ -74,13 +85,15 @@ fn main() -> anyhow::Result<()> {
         "OurVideo",
         options,
         Box::new(move |cc| {
-            let rt = Runtime::new(scene, port, cc.egui_ctx.clone())?;
+            let rt = if let Some(state) = cc.wgpu_render_state.as_ref() {
+                Runtime::new_with_wgpu(scene,port,state.device.clone(),state.queue.clone(),state.adapter.get_info().name,state.renderer.clone())?
+            } else { Runtime::new(scene, port, cc.egui_ctx.clone())? };
             Ok(Box::new(Studio::new(
                 &cc.egui_ctx,
                 rt,
                 project,
                 snapshot,
-                report,
+                report,scenario,
             )))
         }),
     )

@@ -1,5 +1,5 @@
 use super::*;
-use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
+use crossbeam_channel::{Receiver, Sender, unbounded};
 use ourvideo_sync::{ControlServer, HotSwapMailbox, SharedEngine, SyncConfig, SyncEngine};
 use parking_lot::RwLock;
 use std::{fs, thread};
@@ -170,17 +170,25 @@ pub fn baker(mail: HotSwapMailbox, port: u16) -> (Sender<BakeTask>, Receiver<Not
     (tx, notices)
 }
 
+#[derive(Clone,Debug,PartialEq,Eq)]
 pub struct FrameId {
     pub project: String,
     pub comp: String,
     pub epoch: u64,
     pub frame: i64,
-    pub zoom: u32,
+    pub resolution_div: u32,
 }
-pub struct Frame {
-    pub id: Arc<FrameId>,
-    pub image: Result<egui::ColorImage>,
-    pub ms: f32,
+type Renderer = Arc<egui::epaint::mutex::RwLock<eframe::egui_wgpu::Renderer>>;
+struct GpuViewport {
+    renderer: Renderer,
+    device: wgpu::Device,
+    surface: Option<ourvideo_engine::ViewportSurface>,
+    texture: Option<egui::TextureId>,
+}
+impl Drop for GpuViewport {
+    fn drop(&mut self) {
+        if let Some(id) = self.texture.take() { self.renderer.write().free_texture(&id); }
+    }
 }
 pub struct Runtime {
     pub sync: SharedEngine,
@@ -189,17 +197,59 @@ pub struct Runtime {
     pub jobs: Sender<BakeTask>,
     pub notices: Receiver<Notice>,
     pub plugins: Vec<OfxPluginInfo>,
-    pub render: Sender<(Arc<FrameId>, Arc<SceneIr>)>,
-    pub frames: Receiver<Frame>,
+    pub engine: Arc<RenderEngine>,
+    viewport: Option<GpuViewport>,
+    cpu_texture: Option<egui::TextureHandle>,
     pub gpu: String,
     pub server: ControlServer,
 }
 impl Runtime {
-    pub fn new(scene: SceneIr, port: u16, ctx: egui::Context) -> Result<Self> {
+    #[cfg(test)]
+    pub fn viewport_size(&self) -> Option<(u32, u32)> {
+        Some(self.viewport.as_ref()?.surface.as_ref()?.size())
+    }
+    pub fn new(scene: SceneIr, port: u16, _ctx: egui::Context) -> Result<Self> {
+        Self::init(scene,port,RenderEngine::new(EngineConfig{use_gpu:false,..Default::default()})?,None)
+    }
+    pub fn new_with_wgpu(scene:SceneIr,port:u16,device:wgpu::Device,queue:wgpu::Queue,adapter_name:String,renderer:Renderer)->Result<Self>{
+        let engine=RenderEngine::new_with_wgpu(EngineConfig::default(),device.clone(),queue,adapter_name)?;
+        Self::init(scene,port,engine,Some(GpuViewport{device,renderer,surface:None,texture:None}))
+    }
+    pub fn render_view(&mut self,ctx:&egui::Context,s:&SceneIr,id:&FrameId)->Result<(egui::TextureId,f32)>{
+        if let Some(viewport)=&mut self.viewport {
+            let old=viewport.surface.as_ref().map(|s|s.size());
+            let stats=self.engine.render_viewport_wgpu(s,&id.comp,id.frame,id.resolution_div,&mut viewport.surface)?;
+            let surface=viewport.surface.as_ref().expect("successful render provides a surface");
+            let device=&viewport.device;
+            let filter=wgpu::FilterMode::Linear;
+            let texture=if let Some(tex)=viewport.texture {
+                // The engine retains this device's surface until its extent changes.
+                if old!=Some(surface.size()) {
+                    viewport.renderer.write().update_egui_texture_from_wgpu_texture(device,surface.view(),filter,tex);
+                }
+                tex
+            } else {
+                let tex=viewport.renderer.write().register_native_texture(device,surface.view(),filter);
+                viewport.texture=Some(tex);
+                tex
+            };
+            return Ok((texture,stats.elapsed_ms))
+        }
+        let start=Instant::now();
+        let f=self.engine.render_viewport_cpu(s,&id.comp,id.frame,id.resolution_div)?;
+        let image=egui::ColorImage::from_rgba_premultiplied([f.width as usize,f.height as usize],&f.rgba8);
+        let tex=if let Some(t)=&mut self.cpu_texture {
+            t.set(image,Default::default()); t.id()
+        }else{
+            self.cpu_texture.insert(ctx.load_texture("Composition",image,Default::default())).id()
+        };
+        Ok((tex,start.elapsed().as_secs_f32()*1000.))
+    }
+    fn init(scene:SceneIr,port:u16,mut engine:RenderEngine,viewport:Option<GpuViewport>)->Result<Self>{
         let sync = Arc::new(RwLock::new(SyncEngine::new(scene, SyncConfig::default())?));
         let gui = Arc::new(RwLock::new(GuiState::default()));
         let mail = HotSwapMailbox::new();
-        let mut engine = RenderEngine::new(EngineConfig::default())?;
+
         let gpu = engine.gpu_name().unwrap_or_else(|| "CPU compositor".into());
         let mut plugins = vec![];
         let dirs = std::env::var_os("OURVIDEO_OFX_PATH").unwrap_or_default();
@@ -235,30 +285,6 @@ impl Runtime {
             .and_then(|v| v.parse().ok())
             .unwrap_or(DEFAULT_BAKER_PORT);
         let (jobs, notices) = baker(mail.clone(), baker_port);
-        let (render, rx) = bounded::<(Arc<FrameId>, Arc<SceneIr>)>(1);
-        let (post, frames) = bounded(2);
-        thread::spawn(move || {
-            for (id, s) in rx {
-                let start = Instant::now();
-                let image = engine.render_frame(&s, &id.comp, id.frame).map(|f| {
-                    egui::ColorImage::from_rgba_premultiplied(
-                        [f.width as usize, f.height as usize],
-                        &f.rgba8,
-                    )
-                });
-                if post
-                    .send(Frame {
-                        id,
-                        image,
-                        ms: start.elapsed().as_secs_f32() * 1000.,
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-                ctx.request_repaint();
-            }
-        });
         Ok(Self {
             sync,
             gui,
@@ -266,8 +292,7 @@ impl Runtime {
             jobs,
             notices,
             plugins,
-            render,
-            frames,
+            engine,viewport,cpu_texture:None,
             gpu,
             server,
         })
