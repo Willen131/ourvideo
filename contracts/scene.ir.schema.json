@@ -1,0 +1,320 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ourvideo.local/schemas/scene.ir.schema.json",
+  "title": "OurVideo Scene IR",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "projectId",
+    "name",
+    "mutationEpoch",
+    "lastOrigin",
+    "activeCompId",
+    "compositions",
+    "assets"
+  ],
+  "properties": {
+    "schemaVersion": { "type": "string", "const": "ourvideo.scene.v1" },
+    "projectId": { "type": "string", "minLength": 1 },
+    "name": { "type": "string", "minLength": 1 },
+    "mutationEpoch": { "type": "integer", "minimum": 0 },
+    "lastOrigin": { "type": "string", "enum": ["gui", "agent", "baker", "system"] },
+    "activeCompId": { "type": "string", "minLength": 1 },
+    "assets": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/MediaAsset" }
+    },
+    "compositions": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/Composition" }
+    },
+    "essentialControls": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/EssentialControl" }
+    },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  "$defs": {
+    "FrameRate": {
+      "type": "object",
+      "required": ["num", "den"],
+      "properties": {
+        "num": { "type": "integer", "minimum": 1 },
+        "den": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "MediaAsset": {
+      "type": "object",
+      "required": ["id", "name", "kind", "path"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "kind": { "type": "string", "enum": ["video", "image", "audio", "lottie", "prebaked_alpha", "lut_cube"] },
+        "path": { "type": "string" },
+        "width": { "type": "integer", "minimum": 0 },
+        "height": { "type": "integer", "minimum": 0 },
+        "durationFrames": { "type": "integer", "minimum": 0 },
+        "fps": { "$ref": "#/$defs/FrameRate" },
+        "alphaMode": { "type": "string", "enum": ["opaque", "straight", "premultiplied"] },
+        "contentHash": { "type": ["string", "null"] },
+        "handleBefore": { "type": "integer", "minimum": 0 },
+        "handleAfter": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "Composition": {
+      "type": "object",
+      "required": ["id", "name", "width", "height", "fps", "durationFrames", "backgroundRgba", "layers"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "width": { "type": "integer", "minimum": 16, "maximum": 16384 },
+        "height": { "type": "integer", "minimum": 16, "maximum": 16384 },
+        "fps": { "$ref": "#/$defs/FrameRate" },
+        "durationFrames": { "type": "integer", "minimum": 1 },
+        "backgroundRgba": {
+          "type": "array",
+          "items": { "type": "number", "minimum": 0, "maximum": 1 },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "layers": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Layer" }
+        },
+        "audioTracks": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/AudioClip" }
+        },
+        "markers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["frame", "label"],
+            "properties": {
+              "frame": { "type": "integer" },
+              "label": { "type": "string" },
+              "colorHex": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "Layer": {
+      "type": "object",
+      "required": ["id", "name", "kind", "enabled", "inFrame", "outFrame", "startFrame", "mediaInFrame", "blendMode", "transform"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "kind": {
+          "type": "string",
+          "enum": ["solid", "media", "text", "shape", "lottie", "precomp", "smart_precomp", "null", "adjustment"]
+        },
+        "enabled": { "type": "boolean" },
+        "solo": { "type": "boolean" },
+        "shy": { "type": "boolean" },
+        "locked": { "type": "boolean" },
+        "parentId": { "type": ["string", "null"] },
+        "inFrame": { "type": "integer" },
+        "outFrame": { "type": "integer" },
+        "startFrame": { "type": "integer" },
+        "mediaInFrame": { "type": "integer" },
+        "handleBefore": { "type": "integer", "minimum": 0 },
+        "handleAfter": { "type": "integer", "minimum": 0 },
+        "blendMode": {
+          "type": "string",
+          "enum": [
+            "normal", "add", "multiply", "screen", "overlay", "darken", "lighten",
+            "color_dodge", "color_burn", "hard_light", "soft_light", "difference",
+            "exclusion", "hue", "saturation", "color", "luminosity", "stencil_alpha"
+          ]
+        },
+        "trackMatte": {
+          "type": ["object", "null"],
+          "properties": {
+            "mode": { "type": "string", "enum": ["none", "alpha", "alpha_inverted", "luma", "luma_inverted"] },
+            "matteLayerId": { "type": ["string", "null"] }
+          }
+        },
+        "assetId": { "type": ["string", "null"] },
+        "precompId": { "type": ["string", "null"] },
+        "solidColorRgba": {
+          "type": ["array", "null"],
+          "items": { "type": "number" },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "textSpec": { "type": ["object", "null"] },
+        "shapeSpec": { "type": ["object", "null"] },
+        "smartPrecomp": { "$ref": "#/$defs/SmartPrecompSpec" },
+        "transform": { "$ref": "#/$defs/Transform2D" },
+        "masks": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/MaskPath" }
+        },
+        "effects": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/EffectInstance" }
+        },
+        "propertyLocks": {
+          "type": "object",
+          "additionalProperties": { "type": "string", "enum": ["human", "agent"] }
+        }
+      }
+    },
+    "SmartPrecompSpec": {
+      "type": ["object", "null"],
+      "required": ["engine", "templateId", "props", "qualityTier", "handleBefore", "handleAfter"],
+      "properties": {
+        "engine": { "type": "string", "enum": ["remotion", "hyperframes"] },
+        "templateId": { "type": "string" },
+        "sourcePath": { "type": ["string", "null"] },
+        "props": { "type": "object", "additionalProperties": true },
+        "contentHash": { "type": "string" },
+        "qualityTier": { "type": "string", "enum": ["proxy", "master"] },
+        "bakedAssetId": { "type": ["string", "null"] },
+        "handleBefore": { "type": "integer", "minimum": 0 },
+        "handleAfter": { "type": "integer", "minimum": 0 },
+        "vectorFallbackLottie": { "type": "boolean" }
+      }
+    },
+    "Transform2D": {
+      "type": "object",
+      "required": ["anchor", "position", "scale", "rotation", "opacity"],
+      "properties": {
+        "anchor": { "$ref": "#/$defs/AnimatedVec2" },
+        "position": { "$ref": "#/$defs/AnimatedVec2" },
+        "scale": { "$ref": "#/$defs/AnimatedVec2" },
+        "rotation": { "$ref": "#/$defs/AnimatedScalar" },
+        "opacity": { "$ref": "#/$defs/AnimatedScalar" }
+      }
+    },
+    "BezierHandle": {
+      "type": "object",
+      "required": ["dx", "dy"],
+      "properties": {
+        "dx": { "type": "number" },
+        "dy": { "type": "number" }
+      }
+    },
+    "AnimatedScalar": {
+      "type": "object",
+      "required": ["domain", "defaultValue", "keyframes"],
+      "properties": {
+        "domain": { "type": "string", "enum": ["compositor", "generator"] },
+        "lockedBy": { "type": ["string", "null"], "enum": ["human", "agent", null] },
+        "defaultValue": { "type": "number" },
+        "expression": { "type": ["string", "null"] },
+        "keyframes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["frame", "value", "interpolation"],
+            "properties": {
+              "frame": { "type": "integer" },
+              "value": { "type": "number" },
+              "interpolation": { "type": "string", "enum": ["linear", "bezier", "hold"] },
+              "inTangent": { "$ref": "#/$defs/BezierHandle" },
+              "outTangent": { "$ref": "#/$defs/BezierHandle" }
+            }
+          }
+        }
+      }
+    },
+    "AnimatedVec2": {
+      "type": "object",
+      "required": ["domain", "defaultValue", "keyframes"],
+      "properties": {
+        "domain": { "type": "string", "enum": ["compositor", "generator"] },
+        "lockedBy": { "type": ["string", "null"], "enum": ["human", "agent", null] },
+        "defaultValue": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+        "expression": { "type": ["string", "null"] },
+        "keyframes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["frame", "value", "interpolation"],
+            "properties": {
+              "frame": { "type": "integer" },
+              "value": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+              "interpolation": { "type": "string", "enum": ["linear", "bezier", "hold"] },
+              "inTangent": { "$ref": "#/$defs/BezierHandle" },
+              "outTangent": { "$ref": "#/$defs/BezierHandle" }
+            }
+          }
+        }
+      }
+    },
+    "MaskPath": {
+      "type": "object",
+      "required": ["id", "name", "mode", "inverted", "featherPx", "opacity", "closed", "vertices"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "mode": { "type": "string", "enum": ["add", "subtract", "intersect", "none"] },
+        "inverted": { "type": "boolean" },
+        "featherPx": { "type": "number", "minimum": 0 },
+        "opacity": { "type": "number", "minimum": 0, "maximum": 1 },
+        "closed": { "type": "boolean" },
+        "vertices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["pos", "inHandle", "outHandle"],
+            "properties": {
+              "pos": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+              "inHandle": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+              "outHandle": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 }
+            }
+          }
+        }
+      }
+    },
+    "EffectInstance": {
+      "type": "object",
+      "required": ["id", "kind", "enabled", "params"],
+      "properties": {
+        "id": { "type": "string" },
+        "kind": {
+          "type": "string",
+          "enum": ["glow", "gaussian_blur", "directional_blur", "color_curves", "lut_cube", "displacement", "chroma_key", "ofx_plugin"]
+        },
+        "pluginId": { "type": ["string", "null"] },
+        "enabled": { "type": "boolean" },
+        "lockedBy": { "type": ["string", "null"], "enum": ["human", "agent", null] },
+        "params": { "type": "object", "additionalProperties": true }
+      }
+    },
+    "EssentialControl": {
+      "type": "object",
+      "required": ["id", "label", "controlType", "targetLayerId", "targetPath", "domain"],
+      "properties": {
+        "id": { "type": "string" },
+        "label": { "type": "string" },
+        "controlType": { "type": "string", "enum": ["slider", "color", "text", "checkbox", "dropdown", "point2d"] },
+        "targetLayerId": { "type": "string" },
+        "targetPath": { "type": "string" },
+        "domain": { "type": "string", "enum": ["compositor", "generator"] },
+        "min": { "type": ["number", "null"] },
+        "max": { "type": ["number", "null"] },
+        "options": { "type": ["array", "null"], "items": { "type": "string" } },
+        "value": {}
+      }
+    },
+    "AudioClip": {
+      "type": "object",
+      "required": ["id", "assetId", "startFrame", "inFrame", "outFrame", "gainDb", "muted"],
+      "properties": {
+        "id": { "type": "string" },
+        "assetId": { "type": "string" },
+        "startFrame": { "type": "integer" },
+        "inFrame": { "type": "integer" },
+        "outFrame": { "type": "integer" },
+        "gainDb": { "type": "number" },
+        "muted": { "type": "boolean" }
+      }
+    }
+  }
+}

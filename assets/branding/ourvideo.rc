@@ -1,0 +1,36 @@
+#include <winver.h>
+
+#define IDI_APP_ICON 101
+#define IDI_PROJ_ICON 102
+
+LANGUAGE 0x09, 0x01
+
+IDI_APP_ICON ICON "ourvideo.ico"
+IDI_PROJ_ICON ICON "ovproj.ico"
+
+1 VERSIONINFO
+ FILEVERSION 0,1,0,0
+ PRODUCTVERSION 0,1,0,0
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+ FILEFLAGS 0
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE 0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "ProductName", "OurVideo\0"
+            VALUE "FileDescription", "OurVideo Motion & Compositing Studio\0"
+            VALUE "OriginalFilename", "ourvideo.exe\0"
+            VALUE "InternalName", "ourvideo\0"
+            VALUE "FileVersion", "0.1.0.0\0"
+            VALUE "ProductVersion", "0.1.0.0\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

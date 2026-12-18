@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <title>OurVideo</title>
+  <rect width="16" height="16" rx="4" fill="#465267"/>
+  <rect x=".5" y=".5" width="15" height="15" rx="3.5" fill="#101318"/>
+  <path fill="#F0F5FC" d="M2 5.25 8 1.875 14 5.25 12 6.25 8 4 4 6.25V8L2 9Z"/>
+  <path fill="#36E0CA" d="M14 10.75 8 14.125 2 10.75 4 9.75 8 12 12 9.75V8L14 7Z"/>
+  <path fill="#FFAC19" d="M8 5.5 10.5 8 8 10.5 5.5 8Z"/>
+</svg>

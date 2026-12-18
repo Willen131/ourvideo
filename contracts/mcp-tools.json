@@ -1,0 +1,30 @@
+{
+  "protocol": "mcp.jsonrpc.2.0",
+  "serverName": "ourvideo-mcp",
+  "serverVersion": "0.1.0",
+  "antiSlopGuardrails": {
+    "banLinearHeroMotion": true,
+    "defaultEaseCubic": [0.22, 0.0, 0.25, 1.0],
+    "staggerMsRange": [40, 150],
+    "banRandomJitter": true,
+    "maxSimultaneousZeroFrameStarts": 2,
+    "preferBatchAboveOpCount": 5
+  },
+  "tools": [
+    { "name": "project_info", "category": "read", "description": "Inspect project metadata, compositions, assets, mutationEpoch, and active locks." },
+    { "name": "scene_build", "category": "write", "description": "Declaratively build a composition or multi-layer scene in one atomic undoable batch." },
+    { "name": "scene_update", "category": "write", "description": "Incrementally update layers/properties by ID while respecting lockedBy:'human'." },
+    { "name": "command_batch", "category": "write", "description": "Execute a sequence of OurVideo commands as ONE atomic undo transaction with .jsonl journal receipt." },
+    { "name": "batch_rollback", "category": "write", "description": "Atomically roll back a committed or partial batch by batchId." },
+    { "name": "layer_inspect", "category": "read", "description": "Inspect transforms, keyframes, masks, effects, smartPrecomp props, and human locks on a layer." },
+    { "name": "curve_sample_human", "category": "read", "description": "Sample Bezier easing tangents and timing rhythm from human-locked properties on a reference layer." },
+    { "name": "curve_generalize", "category": "write", "description": "Generalize sampled human Bezier curves onto unlocked target layers (100% preserves lockedBy:'human')." },
+    { "name": "baker_registry", "category": "read", "description": "List available high-craft Remotion and HyperFrames motion blocks and their prop schemas." },
+    { "name": "baker_bake_layer", "category": "write", "description": "Trigger offscreen alpha bake (with handleFrames) and frame-gap hot-swap a Smart Pre-comp layer." },
+    { "name": "render_preview", "category": "render", "description": "Render deterministic multi-frame Contact Sheet PNG (1..=64 frames) with crisp timecode labels." },
+    { "name": "render_export", "category": "render", "description": "Enqueue headless master MP4 or PNG-sequence export via the unified OurVideo render core." },
+    { "name": "reverse_analyze_video", "category": "reverse", "description": "Analyze a local reference video: probe exact fps/dims, detect scene cuts, extract audio beat frames, and estimate text ink bounding boxes & font sizing." },
+    { "name": "reverse_diff_loop", "category": "reverse", "description": "Compare rendered frames against reference video frames pixel-by-pixel (MAE/PSNR/SSIM), pinpoint worst-error frames, and output side-by-side + amplified diff Contact Sheet PNG." },
+    { "name": "motion_lint", "category": "read", "description": "Audit a composition against OurVideo Anti-Slop craft rules (ban linear spatial keys, require stagger, detect unrequested jitter)." }
+  ]
+}

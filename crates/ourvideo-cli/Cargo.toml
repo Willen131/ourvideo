@@ -1,0 +1,26 @@
+[package]
+name = "ourvideo-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "ourvideo-cli"
+path = "src/main.rs"
+
+[dependencies]
+ourvideo-core.workspace = true
+ourvideo-engine.workspace = true
+ourvideo-interchange.workspace = true
+ourvideo-sync.workspace = true
+ourvideo-mcp = { path = "../ourvideo-mcp" }
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+parking_lot.workspace = true
+rand.workspace = true
+uuid.workspace = true

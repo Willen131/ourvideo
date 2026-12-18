@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ourvideo.local/schemas/baker-ipc.schema.json",
+  "title": "OurVideo Offscreen Alpha Baker Pool IPC Contract",
+  "description": "Local loopback HTTP JSON + file/shared-memory premultiplied RGBA sequence contract between Rust ourvideo-interchange/ourvideo-sync and Node packages/baker-pool.",
+  "type": "object",
+  "properties": {
+    "endpoints": {
+      "type": "object",
+      "properties": {
+        "GET /v1/health": {
+          "description": "Returns { status: 'ok', warmedWorkers: number, browserReady: boolean, cacheBytes: number, cacheEntries: number }"
+        },
+        "GET /v1/registry": {
+          "description": "Lists built-in high-craft Remotion & HyperFrames motion blocks (kinetic typography, data charts, code cards, transitions, 3D camera moves) with default props and schema."
+        },
+        "POST /v1/prewarm": {
+          "description": "Pre-warms persistent headless Chromium/Edge worker pool."
+        },
+        "POST /v1/bake": {
+          "$ref": "#/$defs/BakeRequest"
+        },
+        "DELETE /v1/cache": {
+          "description": "Evicts cache entries or trims to LRU cap."
+        },
+        "POST /v1/shutdown": {
+          "description": "Gracefully closes all headless browser child processes and exits cleanly with zero zombie processes."
+        }
+      }
+    }
+  },
+  "$defs": {
+    "BakeRequest": {
+      "type": "object",
+      "required": ["engine", "templateId", "props", "width", "height", "fpsNum", "fpsDen", "durationFrames", "handleBefore", "handleAfter", "qualityTier"],
+      "properties": {
+        "engine": { "type": "string", "enum": ["remotion", "hyperframes"] },
+        "templateId": { "type": "string" },
+        "sourcePath": { "type": ["string", "null"] },
+        "props": { "type": "object", "additionalProperties": true },
+        "width": { "type": "integer", "minimum": 16, "maximum": 7680 },
+        "height": { "type": "integer", "minimum": 16, "maximum": 4320 },
+        "fpsNum": { "type": "integer", "minimum": 1 },
+        "fpsDen": { "type": "integer", "minimum": 1 },
+        "durationFrames": { "type": "integer", "minimum": 1 },
+        "handleBefore": { "type": "integer", "minimum": 0 },
+        "handleAfter": { "type": "integer", "minimum": 0 },
+        "qualityTier": { "type": "string", "enum": ["proxy", "master"] },
+        "contentHash": { "type": "string" }
+      }
+    },
+    "BakeResponse": {
+      "type": "object",
+      "required": ["ok", "contentHash", "cacheHit", "alphaMode", "totalFrames", "handleBefore", "handleAfter", "width", "height", "manifestPath", "frameDir", "renderMs"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "contentHash": { "type": "string" },
+        "cacheHit": { "type": "boolean" },
+        "alphaMode": { "type": "string", "const": "premultiplied" },
+        "format": { "type": "string", "enum": ["rgba_raw_shm", "png_premult_seq", "lottie_json"] },
+        "totalFrames": { "type": "integer", "minimum": 1 },
+        "handleBefore": { "type": "integer", "minimum": 0 },
+        "handleAfter": { "type": "integer", "minimum": 0 },
+        "width": { "type": "integer" },
+        "height": { "type": "integer" },
+        "manifestPath": { "type": "string" },
+        "frameDir": { "type": "string" },
+        "lottiePath": { "type": ["string", "null"] },
+        "renderMs": { "type": "number" }
+      }
+    }
+  }
+}

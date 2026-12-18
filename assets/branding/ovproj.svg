@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>OurVideo project</title>
+  <defs>
+    <linearGradient id="paper" x2="0" y2="1">
+      <stop stop-color="#242E3C"/>
+      <stop offset="1" stop-color="#101318"/>
+    </linearGradient>
+    <linearGradient id="label" x2=".12" y2="1">
+      <stop stop-color="#FFBE41"/>
+      <stop offset="1" stop-color="#F58A0B"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#paper)" stroke="#73849C" stroke-width="18" d="M222 30H696L892 226V904Q892 994 802 994H222Q132 994 132 904V120Q132 30 222 30Z"/>
+  <path fill="#E6EDF7" d="M688 28V160Q688 234 762 234H894Z"/>
+  <g transform="translate(224 92) scale(34)">
+    <path fill="#F0F5FC" d="M2 5.5 8 2 14 5.5 12 6.75 8 4.5 4 6.75V8L2 9Z"/>
+    <path fill="#36E0CA" d="M14 10.5 8 14 2 10.5 4 9.25 8 11.5 12 9.25V8L14 7Z"/>
+    <path fill="#FFAC19" d="M8 5.5 10.5 8 8 10.5 5.5 8Z"/>
+  </g>
+  <rect x="72" y="630" width="880" height="300" rx="54" fill="url(#label)" stroke="#101318" stroke-width="16"/>
+  <g id="suffix" fill="#101318">
+    <circle cx="276" cy="843" r="30"/>
+    <path fill-rule="evenodd" d="M442 678C572 678 572 882 442 882S312 678 442 678ZM442 726C383 726 383 834 442 834S501 726 442 726Z"/>
+    <path d="M550 683H610L654 819 698 683H758L686 877H622Z"/>
+  </g>
+</svg>

@@ -1,0 +1,22 @@
+[package]
+name = "ourvideo-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "ourvideo-mcp"
+path = "src/main.rs"
+
+[dependencies]
+ourvideo-core.workspace = true
+ourvideo-engine.workspace = true
+ourvideo-interchange.workspace = true
+ourvideo-sync.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+image.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+chrono.workspace = true

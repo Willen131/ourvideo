@@ -1,0 +1,16 @@
+{
+  "banLinearHeroMotion": true,
+  "defaultEaseCubic": [
+    0.22,
+    0,
+    0.25,
+    1
+  ],
+  "staggerMsRange": [
+    40,
+    150
+  ],
+  "banRandomJitter": true,
+  "maxSimultaneousZeroFrameStarts": 2,
+  "preferBatchAboveOpCount": 5
+}

@@ -1,0 +1,29 @@
+{
+  "name": "@ourvideo/baker-pool",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.ts",
+    "test": "node --test test/*.test.ts",
+    "check": "tsc --noEmit"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "dependencies": {
+    "@remotion/player": "4.0.409",
+    "remotion": "4.0.409",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "esbuild": "^0.27.0",
+    "pngjs": "^7.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "@types/pngjs": "^6",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "typescript": "^5.9",
+    "prettier": "^3.7"
+  }
+}

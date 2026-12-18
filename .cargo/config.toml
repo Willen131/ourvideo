@@ -1,0 +1,6 @@
+[build]
+target = "x86_64-pc-windows-gnu"
+target-dir = "F:/ourvideo/_cache/target"
+
+[env]
+OURVIDEO_CACHE_DIR = { value = "F:/ourvideo/_cache", force = false }
