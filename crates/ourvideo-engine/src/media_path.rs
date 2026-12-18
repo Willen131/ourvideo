@@ -5,11 +5,18 @@ use crate::*;
 fn roots() -> Vec<PathBuf> {
     match std::env::var_os("OURVIDEO_MEDIA_ROOTS") {
         Some(value) => std::env::split_paths(&value).collect(),
-        None => vec![
-            PathBuf::from("F:/ourvideo"),
-            cache_dir(),
-            std::env::temp_dir(),
-        ],
+        None => {
+            let mut roots = Vec::new();
+            if let Some(root) = std::env::var_os("OURVIDEO_ROOT") {
+                roots.push(PathBuf::from(root));
+            }
+            if let Ok(cwd) = std::env::current_dir() {
+                roots.push(cwd);
+            }
+            roots.push(cache_dir());
+            roots.push(std::env::temp_dir());
+            roots
+        }
     }
 }
 

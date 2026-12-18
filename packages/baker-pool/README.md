@@ -3,7 +3,7 @@
 Run from the workspace root in Git Bash with Node 22.18 or newer and local Edge or Chromium.
 
 ```bash
-source F:/ourvideo/scripts/env.sh
+source scripts/env.sh
 cd packages/baker-pool
 npm ci
 npm start
@@ -30,4 +30,4 @@ Custom source loading is opt-in. Point `OURVIDEO_BAKER_SOURCE_DIR` only at trust
 
 ## Verification
 
-With the same environment and working directory, run `npm run check` and `npm test`. Live tests use ports 47352 and 47353. To exercise the Rust client against a separate live instance, start the service with `OURVIDEO_BAKER_PORT=47354 OURVIDEO_CDP_PORT=47355 npm start`. From a second Git Bash shell in the workspace root, run `source F:/ourvideo/scripts/env.sh && OURVIDEO_TEST_BAKER_PORT=47354 cargo test -p ourvideo-interchange`. The client test shuts down its server.
+With the same environment and working directory, run `npm run check` and `npm test`. Live tests use ports 47352 and 47353. To exercise the Rust client against a separate live instance, start the service with `OURVIDEO_BAKER_PORT=47354 OURVIDEO_CDP_PORT=47355 npm start`. From a second Git Bash shell in the workspace root, run `source scripts/env.sh && OURVIDEO_TEST_BAKER_PORT=47354 cargo test -p ourvideo-interchange`. The client test shuts down its server.

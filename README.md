@@ -1,59 +1,94 @@
-# OurVideo 0.1.0 for Windows x64
+# OurVideo
 
-OurVideo is a desktop motion compositor with a shared scene model for local editing, command-line rendering and authenticated editor control.
+OurVideo is a source-first desktop motion compositor and programmatic video engine featuring an After Effects–aligned dark studio UI, a shared Scene IR, zero-readback `wgpu` GPU compositing, an OpenFX 1.4 C++ plugin bridge, headless CLI rendering, an authenticated MCP server for live/source-driven automation, and a Remotion/HyperFrames Smart Pre-comp baker service.
 
-## Start the portable build
+## Architecture
 
-Extract the complete folder to a writable location. Double-click `launch-ourvideo.bat` to open the starter composition. The launcher resolves the native filters, media root and local cache from the package directory. Keep the `ofx` directory beside the executables. Install FFmpeg and ffprobe on PATH for MP4 output and media inspection.
+| Path | Component | Responsibility |
+| --- | --- | --- |
+| `apps/ourvideo-desktop` | Desktop Studio (`ourvideo`) | `egui` + zero-readback `wgpu` AE-style editor, inline twirl-down timeline, in-place Graph Editor, Pick-Whip, and live Comp Viewer |
+| `crates/ourvideo-core` | Core IR | Scene IR, keyframe tracks, ownership/human-lock metadata, and command/protocol contracts |
+| `crates/ourvideo-engine` | Render Engine | Shared-device `wgpu` compositing, CPU fallback, OpenFX host bridge, text/shape/Lottie rasterization, and FFmpeg output |
+| `crates/ourvideo-sync` | Sync Engine | Atomic batch mutations, `lockedBy: "human"` protection, undo/redo, batch-indexed `.jsonl` journal, and HMAC-SHA256 loopback control |
+| `crates/ourvideo-interchange` | Interchange | `.ovproj` I/O, OpenTimelineIO / Lottie conversion, and Baker HTTP client |
+| `crates/ourvideo-cli` | Headless CLI (`ourvideo-cli`) | Frame preview sheets, FFmpeg MP4/PNG rendering, and project inspection |
+| `crates/ourvideo-mcp` | MCP Server (`ourvideo-mcp`) | Programmatic & AI-driven scene editing over stdio (live-attached to Desktop or standalone on `.ovproj`) |
+| `crates/ourvideo-ofx-cpp` | OpenFX C++ | OpenFX 1.4 bridge DLL and bundled native filters (`ov_film_grain`, `ov_chromatic_aberration`) |
+| `packages/baker-pool` | Alpha Baker | Persistent Edge/Chromium CDP worker pool for Remotion & HyperFrames alpha pre-comps |
+| `contracts/` | Contracts | JSON schemas (`scene.ir.schema.json`, `baker-ipc.schema.json`, `mcp-tools.json`) and C ABI header (`ofx_bridge.h`) |
+| `skills/` | Agent Skills | `ourvideo-motion-director` motion-design rulepack |
 
-For a command-line session, open PowerShell in the package directory and run the following commands. The example assumes a saved project named `demo.ovproj` with at least 120 frames and its media inside the package directory.
+## Prerequisites
 
-```powershell
-$env:OURVIDEO_ROOT = $PWD.Path
-$env:OURVIDEO_CACHE_DIR = Join-Path $PWD '_cache'
-$env:OURVIDEO_MEDIA_ROOTS = $PWD.Path
-$env:OURVIDEO_OFX_PATH = Join-Path $PWD 'ofx'
-.\ourvideo-cli.exe preview --project demo.ovproj --frames 0,30,60,90 --out sheet.png
-.\ourvideo-cli.exe render --project demo.ovproj --end 120 --out demo.mp4
-.\ourvideo-mcp.exe --control-port 47010
+- **Rust** toolchain (`cargo` / `rustc`, 2021 edition; Windows x64 primary target)
+- **GPU** with Vulkan / DX12 support (CPU fallback is built in)
+- **FFmpeg & ffprobe** on `PATH` (optional; required for MP4 export and media inspection)
+- **CMake + C++17 compiler** (`g++` / MinGW-w64) — optional, for building the native OpenFX C++ bridge & filters
+- **Node.js 22.18+** and local **Edge or Chromium** — optional, for live Smart Pre-comp baking (`packages/baker-pool`)
+
+## Build & Run from Source
+
+```bash
+git clone https://github.com/Willen131/ourvideo.git
+cd ourvideo
+
+# Build the Rust workspace
+cargo build --release --workspace
+
+# Launch the Desktop Studio directly from source
+cargo run --release -p ourvideo-desktop
 ```
 
-The render end frame is exclusive. Set `OURVIDEO_MEDIA_ROOTS` to a semicolon-separated list of trusted local directories for external media and exports. The desktop and live MCP server must share the control token directory. For standalone MCP, use `--project demo.ovproj` instead of the control port.
+## Source-Driven Workflows (CLI, MCP & Smart Pre-comps)
 
-## Smart Pre-comps
+### Headless CLI Preview & Render
 
-Baked assets can play without a browser. Live baking needs Node.js 22.18 or later and Edge or Chromium. In a separate PowerShell session in the portable folder, start the service before editing generator controls.
+```bash
+# Render a contact sheet of frames from a project
+cargo run --release -p ourvideo-cli -- preview --project demo.ovproj --frames 0,30,60,90 --out sheet.png
 
-```powershell
-$env:OURVIDEO_CACHE_DIR = Join-Path $PWD '_cache'
-Set-Location baker-pool
+# Render frames [0, 120) to MP4 (end frame is exclusive)
+cargo run --release -p ourvideo-cli -- render --project demo.ovproj --end 120 --out demo.mp4
+```
+
+Set `OURVIDEO_MEDIA_ROOTS` to a path-separator-delimited list of trusted local directories when referencing external media or exporting outside the working directory.
+
+### MCP Control (Live Studio or Standalone)
+
+```bash
+# Attach to a running Desktop Studio over loopback control port
+cargo run --release -p ourvideo-mcp -- --control-port 47010
+
+# Or drive a project file headlessly without launching the GUI
+cargo run --release -p ourvideo-mcp -- --project demo.ovproj
+```
+
+### Optional: Native OpenFX C++ Filters
+
+```bash
+bash crates/ourvideo-ofx-cpp/build.sh
+```
+
+Outputs `ourvideo_ofx_bridge.dll`, `ov_film_grain.ofx`, and `ov_chromatic_aberration.ofx` under `_cache/ofx/` (set `OURVIDEO_OFX_PATH` to override).
+
+### Optional: Smart Pre-comp Baker Pool (Remotion / HyperFrames)
+
+```bash
+cd packages/baker-pool
 npm install
 npm start
 ```
 
-The service uses loopback port 47030. To close it, run `Invoke-RestMethod -Method Post -Uri http://127.0.0.1:47030/v1/shutdown` from another shell. Only load trusted browser sources and native plugins. The portable package includes Baker source and manifests. The repository also includes the dependency lockfile and tests.
+The service listens on `127.0.0.1:47030` (override with `OURVIDEO_BAKER_PORT`). Shut it down via `POST http://127.0.0.1:47030/v1/shutdown`. Only load trusted browser sources when setting `OURVIDEO_BAKER_SOURCE_DIR`.
 
-## Architecture
-
-| Component | Responsibility |
-| --- | --- |
-| Desktop | egui editor, timeline, frame-boundary updates and preview |
-| Core | Scene IR, animation tracks, ownership and command contracts |
-| Engine | wgpu compositing, CPU fallback, OpenFX, rasterization and FFmpeg output |
-| Sync | Atomic batches, human locks, undo and redo, journals, autosaves and loopback authentication |
-| Interchange | Project I/O, timeline and Lottie conversions, Baker client |
-| CLI and MCP | Headless rendering, inspection and live editor control |
-| Baker Pool | Remotion and HyperFrames rendering with premultiplied alpha and frame handles |
-
-## Build and verify from source
-
-The workspace toolchain targets `F:/ourvideo` with Git Bash, MinGW-w64, CMake, Rust GNU, Python, Node.js, Edge and FFmpeg. Release acceptance needs an interactive Windows desktop and a GPU supporting wgpu encoder timestamps. In Git Bash at the repository root run
+## Running Tests
 
 ```bash
-source F:/ourvideo/scripts/env.sh
-bash scripts/build_release.sh
+# Rust workspace test suite
+cargo test --workspace
+
+# Baker Pool TypeScript typecheck & test suite
+cd packages/baker-pool && npm run check && npm test
 ```
 
-The script builds the native filters and Rust workspace, runs standalone stress and workspace tests plus Baker checks, stages a clean distribution and exercises its binaries. It reserves test ports in the 47580–47599 range. The package is written to `dist/OurVideo-v0.1.0-win64`. Inspect `_work/logs/stage5-metrics.json` for test totals, both render trials, memory samples, cold-start timing and artifact locations.
-
-The stress scene uses 55 active top-level layers at 1920×1080. Each trial scrubs 120 unique frames after warm-up. GPU timestamps cover the encoded commands before readback. End-to-end measurements include CPU preparation, synchronization, readback, preview caching and any native plugin work. The 16.6 ms GPU budget applies to the pure GPU trial. RSS samples at 0, 60 and 120 frames measure this run only. The showcase project references generated assets in the Baker cache.
+If using an isolated workspace toolchain under `_toolchain/`, run `source scripts/env.sh` in Git Bash before invoking Cargo or build scripts.

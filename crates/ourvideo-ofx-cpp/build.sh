@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-source F:/ourvideo/scripts/env.sh
+_repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+source "$_repo_root/scripts/env.sh"
 cd "$OURVIDEO_ROOT"
 export TMPDIR="$OURVIDEO_CACHE_DIR" TMP="$OURVIDEO_CACHE_DIR" TEMP="$OURVIDEO_CACHE_DIR"
 dir="$OURVIDEO_CACHE_DIR/ofx/build"

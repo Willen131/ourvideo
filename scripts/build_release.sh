@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Run in Git Bash. Keep failed builds and their logs for diagnosis.
 set -euo pipefail
-source F:/ourvideo/scripts/env.sh
+_repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$_repo_root/scripts/env.sh"
 cd "$OURVIDEO_ROOT"
 export TMPDIR="$OURVIDEO_CACHE_DIR" TEMP="$OURVIDEO_CACHE_DIR" TMP="$OURVIDEO_CACHE_DIR"
 export OURVIDEO_DESKTOP_TEST_PORT=47580 OURVIDEO_NODE_TEST_PORT=47582

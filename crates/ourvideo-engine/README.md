@@ -3,7 +3,7 @@
 Build the native Windows filters first. Run these commands in Git Bash at the workspace root.
 
 ```bash
-source F:/ourvideo/scripts/env.sh
+source scripts/env.sh
 bash crates/ourvideo-ofx-cpp/build.sh
 cargo test --locked -p ourvideo-engine -- --nocapture > _work/logs/lane-a-test.log 2>&1
 ```
